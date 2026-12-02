@@ -52,16 +52,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           data
         });
       } else {
-        const errData = await response.json().catch(() => ({}));
-        const keyPrefix = activeResendKey ? activeResendKey.substring(0, 6) + '...' : 'none';
         return res.status(200).json({ 
           success: false, 
-          error: `${errData?.message || 'Resend API rejection'} (Using Key: ${keyPrefix})` 
+          error: 'The email could not be sent. Please try again shortly.'
         });
       }
     } catch (err: any) {
-      console.error('Server Resend dispatch error:', err);
-      return res.status(200).json({ success: false, error: err.message });
+      return res.status(200).json({ success: false, error: 'The email service is temporarily unavailable.' });
     }
   }
 
@@ -92,7 +89,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         });
       }
     } catch (err: any) {
-      console.error('Server Brevo dispatch error:', err);
+      console.error('Email provider unavailable.');
     }
   }
 
@@ -118,12 +115,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         });
       }
     } catch (err: any) {
-      console.error('Server Custom Webhook dispatch error:', err);
+      console.error('Email provider unavailable.');
     }
   }
 
   return res.status(200).json({
     success: false,
-    message: 'No server-side transactional mail provider configured or reached.'
+    message: 'Email is temporarily unavailable. Please try again later.'
   });
 }

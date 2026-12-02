@@ -22,8 +22,8 @@ export class ErrorBoundary extends Component<Props, State> {
     return { hasError: true, error };
   }
 
-  public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    console.error("Uncaught runtime error caught by ErrorBoundary:", error, errorInfo);
+  public componentDidCatch(_error: Error, _errorInfo: ErrorInfo) {
+    console.error('A view could not be displayed.');
   }
 
   private handleReset = () => {
@@ -47,15 +47,10 @@ export class ErrorBoundary extends Component<Props, State> {
             <div className="space-y-1">
               <h3 className="text-lg font-bold text-white">Something went wrong</h3>
               <p className="text-xs text-slate-400 leading-relaxed">
-                An unexpected rendering issue occurred in {this.props.fallbackName || 'this view'}. We prevented the screen from turning blank.
+                We could not display this page. Please reload it or return to the dashboard.
               </p>
             </div>
 
-            {this.state.error && (
-              <pre className="p-3 bg-slate-950 rounded-xl text-red-400 font-mono text-[11px] overflow-x-auto text-left border border-slate-800 whitespace-pre-wrap max-h-32">
-                {this.state.error.message || String(this.state.error)}
-              </pre>
-            )}
 
             <div className="flex items-center justify-center gap-3 pt-2">
               <button

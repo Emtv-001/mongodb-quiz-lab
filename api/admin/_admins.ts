@@ -1,3 +1,4 @@
+import { publicError } from '../_utils/errors.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import connectToDatabase from '../_utils/db.js';
 import Admin from '../_models/Admin.js';
@@ -7,7 +8,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     await connectToDatabase();
     
     if (req.method === 'GET') {
-      const admins = await Admin.find({}, '-passwordHash').sort({ createdAt: 1 });
+      const admins = await Admin.find({}, '-passwordHash -recoveryPhrase').sort({ createdAt: 1 });
       return res.status(200).json({ success: true, admins });
     }
     
@@ -44,6 +45,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     
     return res.status(405).json({ success: false, message: 'Method Not Allowed' });
   } catch (error: any) {
-    return res.status(500).json({ success: false, message: error.message });
+    return publicError(res, error);
   }
 }

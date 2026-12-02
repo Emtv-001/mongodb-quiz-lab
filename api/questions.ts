@@ -1,3 +1,4 @@
+import { publicError } from './_utils/errors.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import connectToDatabase from './_utils/db.js';
 import CustomQuestion from './_models/CustomQuestion.js';
@@ -53,6 +54,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
     return res.status(405).json({ success: false, message: 'Method Not Allowed' });
   } catch (error: any) {
-    return res.status(500).json({ success: false, message: error.message });
+    return publicError(res, error);
   }
 }

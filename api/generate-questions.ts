@@ -1,3 +1,4 @@
+import { publicError } from './_utils/errors.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -5,7 +6,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
-    return res.status(500).json({ success: false, message: 'GEMINI_API_KEY not configured in Vercel environment variables.' });
+    return res.status(503).json({ success: false, message: 'Question generation is temporarily unavailable. Please try again later.' });
   }
   
   const { topic, level, difficulty, count = 3, datasetName, existingQuestionsToAvoid } = req.body;
@@ -135,7 +136,7 @@ Return ONLY a raw JSON array — no markdown wrappers. Each item:
 
     return res.status(200).json({ success: true, questions: formattedQuestions });
   } catch (error: any) {
-    console.error("AI Generation Error:", error);
-    return res.status(500).json({ success: false, message: error.message || 'Unknown Server Error' });
+
+    return publicError(res, error);
   }
 }

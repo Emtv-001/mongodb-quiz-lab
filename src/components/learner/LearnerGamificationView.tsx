@@ -403,7 +403,7 @@ export const LearnerGamificationView: React.FC<LearnerGamificationViewProps> = (
         setRecoverMsg({ text: res.message, isError: true });
       }
     } catch (err: any) {
-      setRecoverMsg({ text: err?.message || "Failed to dispatch reset OTP.", isError: true });
+      setRecoverMsg({ text: "We could not send the reset email. Please try again shortly.", isError: true });
     } finally {
       setIsSendingRecoverOtp(false);
     }
@@ -435,8 +435,8 @@ export const LearnerGamificationView: React.FC<LearnerGamificationViewProps> = (
         setRecoverMsg({ text: vRes.message, isError: true });
         return;
       }
-      setActiveLoadingTask('Resetting cryptographic keys...');
-        const cRes = await completeLearnerPasswordReset(recoverNewPassword);
+      setActiveLoadingTask('Updating your password...');
+        const cRes = await completeLearnerPasswordReset(recoverNewPassword, recoverIdentifier);
         setActiveLoadingTask(null);
       if (cRes.success) {
         setRecoverMsg({ text: cRes.message, isError: false });

@@ -1,3 +1,4 @@
+import { publicError } from '../../_utils/errors.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import connectToDatabase from '../../_utils/db.js';
 import Admin from '../../_models/Admin.js';
@@ -30,32 +31,17 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(200).json({ success: true, user: masterAdmin });
     }
 
-    const user = await Admin.findOne({ $or: [{ email: clean }, { username: clean }] });
+    const masterAlias = ['admin', 'admin@mongodbquizlab.com', 'admin@emtvtech.com', 'uzooejims@gmail.com'].includes(clean);
+    const user = await Admin.findOne({ $or: [{ email: clean }, { username: clean }, ...(masterAlias ? [{ username: 'admin' }] : [])] });
     
     if (!user || user.passwordHash !== passwordHash) {
-      // Hardcoded fallback for master admin
-      if ((clean === 'admin' || clean === 'uzooejims@gmail.com') && passwordHash === 'bfb5c777e4cfdf82fc3bf0e737c35f2cb0985289993309a473fb78b4bd453b34') { 
-        return res.status(200).json({ 
-          success: true, 
-          user: { 
-            _id: 'master', 
-            username: 'admin', 
-            displayName: 'Chief Administrator (EMTV)',
-            email: 'uzooejims@gmail.com',
-            role: 'super-admin', 
-            permissions: { 
-              canManageSubAdmins: true, canEditBranding: true, canManageTabs: true, canManageDatabases: true, 
-              canManageQuestions: true, canResetSystem: true, canViewLearnerData: true, canExportData: true 
-            } 
-          }
-        });
-      }
       return res.status(401).json({ success: false, message: 'Invalid admin credentials' });
     }
-    if (user.status === 'active') setAnalyticsSession(res, String(user._id), user.passwordHash);
+    if (user.status && user.status !== 'active') return res.status(403).json({ success: false, message: 'This account is not active. Please contact the site administrator.' });
+    setAnalyticsSession(res, String(user._id), user.passwordHash);
     return res.status(200).json({ success: true, user });
 
   } catch (error: any) {
-    return res.status(500).json({ success: false, message: error.message });
+    return publicError(res, error);
   }
 }

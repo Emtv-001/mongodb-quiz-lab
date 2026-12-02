@@ -1,3 +1,4 @@
+import { publicError } from '../_utils/errors.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import connectToDatabase from '../_utils/db.js';
 import AdminInvite from '../_models/AdminInvite.js';
@@ -16,7 +17,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const admin = await Admin.findOne({ recoveryPhrase: invite.recoveryPhrase, role: invite.role, createdBy: invite.createdBy });
         if (admin) await AdminInvite.updateOne({ _id: invite._id, status: 'pending' }, { $set: { status: 'accepted', acceptedBy: admin._id, acceptedAt: admin.createdAt } });
       }
-      const invites = await AdminInvite.find().sort({ createdAt: -1 });
+      const invites = await AdminInvite.find().select('-recoveryPhrase').sort({ createdAt: -1 });
       return res.status(200).json({ success: true, invites });
     }
     
@@ -55,6 +56,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     
     return res.status(405).json({ success: false, message: 'Method Not Allowed' });
   } catch (error: any) {
-    return res.status(500).json({ success: false, message: error.message });
+    return publicError(res, error);
   }
 }

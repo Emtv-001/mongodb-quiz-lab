@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import ts from 'typescript';
 function load(path, imports) {
+  imports = { '../_utils/errors.js': { publicError: (res) => res.status(500).json({ success: false, message: 'Please try again.' }) }, './_utils/errors.js': { publicError: (res) => res.status(500).json({ success: false, message: 'Please try again.' }) }, ...imports };
   const module = { exports: {} };
   const { outputText } = ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: false } });
   new Function('require', 'module', 'exports', outputText)(name => imports[name], module, module.exports);

@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import ts from 'typescript';
 
 function load(path, imports) {
+  imports = { '../_utils/errors.js': { publicError: (res) => res.status(500).json({ success: false, message: 'Please try again.' }) }, './_utils/errors.js': { publicError: (res) => res.status(500).json({ success: false, message: 'Please try again.' }) }, ...imports };
   const module = { exports: {} };
   const { outputText } = ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: false }
@@ -73,7 +74,7 @@ test('welcome and referral bonuses do not raise levels, but learning does', () =
   globalThis.localStorage = memory();
   globalThis.sessionStorage = memory();
   const service = load('../src/services/learnerService.ts', {
-    './adminService': {}, './security': {}, './storage': {}, './emailService': {}
+    './adminService': {}, './security': {}, './storage': {}, './emailService': {}, './passwordRecovery': {}
   });
   const progress = { questionsAttempted: 0, questionsCorrect: 0, currentStreak: 0, completedSessions: [] };
   for (const referral of [false, true]) {

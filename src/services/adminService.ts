@@ -1,3 +1,4 @@
+import { requestRecovery, enterRecoveryCode, finishRecovery, recoverWithPhrase, safeUserMessage } from './passwordRecovery';
 import {
   AdminUser,
   AdminRole,
@@ -7,14 +8,13 @@ import {
   GenericDatabaseCollection,
   AdminAuditLog,
   LearnerProfile,
-  EmailResetSession,
   DatabaseEngineType,
   DeletionStatement
 } from '../types/admin';
 import { sha256Sync } from './security';
 import { ALL_DATASETS } from '../data/seedData';
 import { loadProgress } from './storage';
-import { sendAdminInvitationEmail, sendPasswordResetEmail } from './emailService';
+import { sendAdminInvitationEmail } from './emailService';
 
 export const MASTER_RECOVERY_PHRASE = '09018537763';
 export const MASTER_ADMIN_EMAIL = 'admin@emtvtech.com';
@@ -25,7 +25,6 @@ const ADMIN_USERS_KEY = 'mongo_quiz_admin_users_v3';
 const ADMIN_INVITES_KEY = 'mongo_quiz_admin_invites_v3';
 const GENERIC_DATABASES_KEY = 'mongo_quiz_generic_databases_v3';
 const AUDIT_LOGS_KEY = 'mongo_quiz_admin_audit_logs_v3';
-const RESET_OTP_KEY = 'mongo_quiz_reset_otp_session_v3';
 
 
 export const FULL_PERMISSIONS: AdminPermissions = {
@@ -304,43 +303,9 @@ export async function authenticateAdminUser(usernameOrEmail: string, passwordCan
       return { success: true, user };
     }
 
-    // 2. Fallback: Check local storage admins (if password was recently reset or offline)
-    const localUsers = getAdminUsers();
-    const localUser = localUsers.find((u: AdminUser) => 
-      u.username.toLowerCase() === clean || 
-      (u.email && u.email.toLowerCase() === clean)
-    );
-
-    if (localUser && localUser.passwordHash === passHash) {
-      // Sync latest password to MongoDB Atlas so future logins authenticate directly against cloud
-      fetch('/api/auth/reset-password', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          role: 'admin',
-          emailOrUsername: localUser.username,
-          newPasswordHash: passHash
-        })
-      }).catch(() => {});
-
-      addAuditLog(localUser.username, 'Admin Login', 'auth', 'Successful authentication from web portal (Local Verified)');
-      return { success: true, user: localUser };
-    }
-
-    return { success: false, error: data?.message || "Invalid username/email or password." };
-  } catch (err: any) {
-    const clean = usernameOrEmail.trim().toLowerCase();
-    const passHash = sha256Sync(passwordCandidate.trim());
-    const localUsers = getAdminUsers();
-    const localUser = localUsers.find((u: AdminUser) => 
-      u.username.toLowerCase() === clean || 
-      (u.email && u.email.toLowerCase() === clean)
-    );
-
-    if (localUser && localUser.passwordHash === passHash) {
-      return { success: true, user: localUser };
-    }
-    return { success: false, error: "Login failed: " + err.message };
+    return { success: false, error: safeUserMessage(data?.message, 'Invalid username/email or password.') };
+  } catch {
+    return { success: false, error: 'We could not sign you in. Please check your connection and try again.' };
   }
 }
 
@@ -613,305 +578,13 @@ export async function deleteSubAdmin(
 /**
  * PASSWORD RESET VIA OTP (EMAIL & PHONE)
  */
-export async function requestPasswordResetOtp(emailOrPhoneInput: string): Promise<{ success: boolean; message: string }> {
-  const raw = (emailOrPhoneInput || '').trim();
-  if (!raw) {
-    return { success: false, message: "Please enter your registered email address or username." };
-  }
-
-  const clean = raw.toLowerCase();
-  const digitsOnly = raw.replace(/\D/g, '');
-  let users = getAdminUsers();
-
-  // 1. Search in active admin users
-  let user = users.find(u =>
-    (u.email && u.email.trim().toLowerCase() === clean) ||
-    (u.username && u.username.trim().toLowerCase() === clean) ||
-    (u.phone && (u.phone.trim().toLowerCase() === clean || (digitsOnly.length >= 7 && u.phone.replace(/\D/g, '') === digitsOnly)))
-  );
-
-  // 2. If not found, check pending/active admin invitations
-  if (!user) {
-    const invites = getAdminInvitations();
-    const invite = invites.find(i => i.email && i.email.trim().toLowerCase() === clean);
-    if (invite) {
-      // Auto-provision admin user from invitation so they can reset/set password
-      const newAdmin: AdminUser = {
-        id: 'admin_' + Date.now(),
-        username: clean.split('@')[0].replace(/[^a-z0-9_]/g, '') || ('admin_' + Math.floor(100 + Math.random() * 900)),
-        displayName: invite.email!.split('@')[0],
-        email: invite.email!,
-        recoveryPhrase: invite.recoveryPhrase || generateRecoveryPhrase(),
-        role: invite.role,
-        permissions: invite.permissions,
-        passwordHash: sha256Sync('AdminEMTV'),
-        status: 'active',
-        createdAt: new Date().toISOString(),
-        createdBy: invite.createdBy
-      };
-      users.push(newAdmin);
-      saveAdminUsers(users);
-      user = newAdmin;
-    }
-  }
-
-  // 3. Fallback for master admin aliases
-  if (!user && (clean === 'admin' || clean === MASTER_ADMIN_EMAIL.toLowerCase() || (digitsOnly.length >= 7 && MASTER_ADMIN_PHONE.replace(/\D/g, '') === digitsOnly))) {
-    user = users.find(u => u.username === 'admin');
-  }
-
-  if (!user) {
-    return {
-      success: false,
-      message: `No administrator account found matching "${raw}". Please check your email spelling or use your recovery phrase.`
-    };
-  }
-
-  // Check rate limiting / cooldown (45 seconds) to avoid spamming
-  try {
-    const rawSession = sessionStorage.getItem(RESET_OTP_KEY);
-    if (rawSession) {
-      const prev: EmailResetSession = JSON.parse(rawSession);
-      if (prev.requestedAt && (prev.emailOrPhone.toLowerCase() === raw.toLowerCase() || prev.adminId === user.id)) {
-        const elapsed = Date.now() - prev.requestedAt;
-        const cooldownMs = 45000;
-        if (elapsed < cooldownMs) {
-          const remaining = Math.ceil((cooldownMs - elapsed) / 1000);
-          return {
-            success: false,
-            message: `Rate limit active: Please wait ${remaining}s before requesting another verification code to avoid email spam.`
-          };
-        }
-      }
-    }
-  } catch {}
-
-  const targetEmail = user.email || MASTER_ADMIN_EMAIL;
-  const code = Math.floor(100000 + Math.random() * 900000).toString();
-  const expiresAt = Date.now() + (5 * 60 * 1000); // 5 minutes
-
-  const session: EmailResetSession = {
-    emailOrPhone: raw,
-    otpCode: code,
-    expiresAt,
-    verified: false,
-    adminId: user.id,
-    requestedAt: Date.now()
-  };
-
-  try {
-    sessionStorage.setItem(RESET_OTP_KEY, JSON.stringify(session));
-  } catch {}
-
-  addAuditLog(user.username, 'Request Password Reset OTP', 'auth', `One-time reset code dispatched instantly to ${targetEmail}`);
-
-  // Dispatch real email instantly
-  await sendPasswordResetEmail(targetEmail, code, user.displayName || user.username);
-
-  return {
-    success: true,
-    message: `A 6-digit verification code has been dispatched instantly to ${targetEmail}. (Valid for 5 minutes)`
-  };
+export async function requestPasswordResetOtp(identifier: string) { return requestRecovery(identifier, 'admin'); }
+export function verifyPasswordResetOtp(identifier: string, code: string) { return enterRecoveryCode(identifier, code, 'admin'); }
+export async function completePasswordReset(identifier: string, password: string) { return finishRecovery(password, 'admin', identifier); }
+export async function resetAdminPasswordWithRecoveryPhrase(identifier: string, phrase: string, password: string) {
+  const result = await recoverWithPhrase(identifier, phrase, password, 'admin');
+  return { ...result, username: result.success ? identifier.trim() : undefined };
 }
-
-export function verifyPasswordResetOtp(emailOrPhoneInput: string, otpCodeInput: string): { success: boolean; message: string } {
-  const inputCode = (otpCodeInput || '').trim();
-  const cleanInputPhrase = inputCode.replace(/[\s\-]/g, '').toUpperCase();
-  const masterPhraseClean = MASTER_RECOVERY_PHRASE.replace(/[\s\-]/g, '').toUpperCase();
-
-  try {
-    const raw = sessionStorage.getItem(RESET_OTP_KEY);
-    if (!raw) return { success: false, message: "No active reset session found. Please request a new code." };
-
-    const session: EmailResetSession = JSON.parse(raw);
-    if (Date.now() > session.expiresAt) return { success: false, message: "Verification code has expired. Please request a new code." };
-
-    const users = getAdminUsers();
-    const user = users.find(u => u.id === session.adminId);
-    const userPhraseClean = (user?.recoveryPhrase || '').replace(/[\s\-]/g, '').toUpperCase();
-
-    const isMatch = (session.otpCode === inputCode) ||
-                    (cleanInputPhrase === masterPhraseClean) ||
-                    (userPhraseClean && cleanInputPhrase === userPhraseClean);
-
-    if (!isMatch) return { success: false, message: "Incorrect code. Please enter the 6-digit OTP or your Auto-Generated Recovery Phrase." };
-
-    session.verified = true;
-    sessionStorage.setItem(RESET_OTP_KEY, JSON.stringify(session));
-
-    return { success: true, message: "Code verified successfully! You may now set a new password." };
-  } catch {
-    return { success: false, message: "Failed to verify code." };
-  }
-}
-
-export async function completePasswordReset(emailOrPhoneInput: string, newPassword: string): Promise<{ success: boolean; message: string }> {
-  try {
-    const raw = sessionStorage.getItem(RESET_OTP_KEY);
-    if (!raw) return { success: false, message: "Session expired. Please request a new verification code." };
-    const session: EmailResetSession = JSON.parse(raw);
-
-    if (!session.verified) {
-      return { success: false, message: "Verification required before changing password." };
-    }
-
-    if (newPassword.length < 6) {
-      return { success: false, message: "New password must be at least 6 characters long." };
-    }
-
-    const users = getAdminUsers();
-    const user = users.find(u => u.id === session.adminId);
-    if (!user) return { success: false, message: "Administrator account not found." };
-
-    const newPasswordHash = sha256Sync(newPassword.trim());
-    user.passwordHash = newPasswordHash;
-    user.status = 'active';
-    saveAdminUsers(users);
-
-    // Sync to MongoDB Atlas cloud
-    try {
-      await fetch('/api/auth/reset-password', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          role: 'admin',
-          emailOrUsername: user.username,
-          newPasswordHash
-        })
-      });
-    } catch {}
-
-    sessionStorage.removeItem(RESET_OTP_KEY);
-    addAuditLog(user.username, 'Password Reset Completed', 'auth', `Password reset successfully via OTP verification`);
-
-    return { success: true, message: "Password updated successfully! You can now log in with your new credentials." };
-  } catch {
-    return { success: false, message: "An error occurred while updating password." };
-  }
-}
-
-/**
- * INSTANT PASSWORD RESET USING ACCOUNT RECOVERY PHRASE
- */
-export async function resetAdminPasswordWithRecoveryPhrase(
-  emailOrUsernameInput: string,
-  recoveryPhraseInput: string,
-  newPasswordPlain: string
-): Promise<{ success: boolean; message: string; username?: string }> {
-  const rawInput = (emailOrUsernameInput || '').trim();
-  const clean = rawInput.toLowerCase();
-  const cleanPhrase = (recoveryPhraseInput || '').trim().replace(/[\s\-]/g, '').toUpperCase();
-  const masterPhraseClean = MASTER_RECOVERY_PHRASE.replace(/[\s\-]/g, '').toUpperCase();
-
-  if (!clean) {
-    return { success: false, message: "Please enter your username or registered email." };
-  }
-  if (!cleanPhrase) {
-    return { success: false, message: "Please enter your auto-generated recovery phrase." };
-  }
-  if (newPasswordPlain.trim().length < 6) {
-    return { success: false, message: "New password must be at least 6 characters long." };
-  }
-
-  const newPasswordHash = sha256Sync(newPasswordPlain.trim());
-
-  // 1. Send update to MongoDB Atlas Cloud
-  let cloudSuccess = false;
-  try {
-    const cloudRes = await fetch('/api/auth/reset-password', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        role: 'admin',
-        emailOrUsername: clean,
-        recoveryPhrase: recoveryPhraseInput.trim(),
-        newPasswordHash
-      })
-    });
-    const cloudData = await cloudRes.json().catch(() => null);
-    if (cloudData && cloudData.success) {
-      cloudSuccess = true;
-    }
-  } catch (err) {
-    console.warn("Cloud reset-password sync error:", err);
-  }
-
-  let users = getAdminUsers();
-  let user = users.find(u =>
-    (u.email && u.email.trim().toLowerCase() === clean) ||
-    (u.username && u.username.trim().toLowerCase() === clean) ||
-    (u.phone && u.phone.replace(/\D/g, '') === rawInput.replace(/\D/g, ''))
-  );
-
-  // Check admin invitations if not yet converted
-  if (!user) {
-    const invites = getAdminInvitations();
-    const invite = invites.find(i => i.email && i.email.trim().toLowerCase() === clean);
-    if (invite) {
-      const invitePhraseClean = (invite.recoveryPhrase || '').replace(/[\s\-]/g, '').toUpperCase();
-      if (cleanPhrase === invitePhraseClean || cleanPhrase === masterPhraseClean) {
-        const newAdmin: AdminUser = {
-          id: 'admin_' + Date.now(),
-          username: clean.split('@')[0].replace(/[^a-z0-9_]/g, '') || ('admin_' + Math.floor(100 + Math.random() * 900)),
-          displayName: invite.email!.split('@')[0],
-          email: invite.email!,
-          recoveryPhrase: invite.recoveryPhrase || generateRecoveryPhrase(),
-          role: invite.role,
-          permissions: invite.permissions,
-          passwordHash: newPasswordHash,
-          status: 'active',
-          createdAt: new Date().toISOString(),
-          createdBy: invite.createdBy
-        };
-        users.push(newAdmin);
-        saveAdminUsers(users);
-        invite.status = 'accepted';
-        saveAdminInvitations(invites);
-        addAuditLog(newAdmin.username, 'Password Reset via Recovery Phrase', 'auth', `Admin activated & password set via recovery phrase`);
-        return {
-          success: true,
-          message: `Password set successfully! Welcome @${newAdmin.username}. You can now log in.`,
-          username: newAdmin.username
-        };
-      }
-    }
-  }
-
-  // Fallback for master admin
-  if (!user && (clean === 'admin' || clean === MASTER_ADMIN_EMAIL.toLowerCase())) {
-    user = users.find(u => u.username === 'admin');
-  }
-
-  if (!user && !cloudSuccess) {
-    return { success: false, message: `No administrator account found matching "${rawInput}".` };
-  }
-
-  if (user) {
-    const userPhraseClean = (user.recoveryPhrase || MASTER_RECOVERY_PHRASE).replace(/[\s\-]/g, '').toUpperCase();
-    const isMatch = (cleanPhrase === userPhraseClean) || (cleanPhrase === masterPhraseClean);
-
-    if (!isMatch && !cloudSuccess) {
-      return {
-        success: false,
-        message: "Invalid Recovery Phrase. Please check your auto-generated recovery phrase (REC-XXXX-XXXX-XXXX or 09018537763) and try again."
-      };
-    }
-
-    user.passwordHash = newPasswordHash;
-    user.status = 'active';
-    saveAdminUsers(users);
-    addAuditLog(user.username, 'Password Reset via Recovery Phrase', 'auth', `Password reset successfully via recovery phrase verification`);
-  }
-
-  return {
-    success: true,
-    message: "Password reset successful! You can now log in with your new password.",
-    username: user?.username || clean
-  };
-}
-
-
-// Phone OTP aliases for backwards compatibility
 export const requestPhoneResetOtp = requestPasswordResetOtp;
 export const verifyPhoneResetOtp = verifyPasswordResetOtp;
 export const completePhoneResetPassword = completePasswordReset;

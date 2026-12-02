@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 const committed = process.argv.includes('--committed');
 const run = args => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 });
-const files = run(committed ? ['ls-tree', '-r', '--name-only', '-z', 'HEAD'] : ['ls-files', '-z']).split('\0').filter(Boolean);
+const files = run(committed ? ['ls-tree', '-r', '--name-only', '-z', 'HEAD'] : ['ls-files', '--cached', '--others', '--exclude-standard', '-z']).split('\0').filter(Boolean);
 const patterns = [
   /mongodb(?:\+srv)?:\/\/[^\s"'<>/]+:[^\s"'<>/]+@/i,
   /AIza[0-9A-Za-z_-]{35}/,

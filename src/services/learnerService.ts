@@ -1,3 +1,4 @@
+import { requestRecovery, enterRecoveryCode, finishRecovery, recoverWithPhrase } from './passwordRecovery';
 import {
   RegisteredLearnerAccount,
   LearnerAchievement,
@@ -9,7 +10,7 @@ import {
 import { generateRecoveryPhrase, recordDeletionStatement, addAuditLog } from './adminService';
 import { sha256Sync } from './security';
 import { loadProgress, fetchDatabaseProgress, persistDatabaseProgress, initializeNewLearnerProgress } from './storage';
-import { sendOtpRegistrationEmail, sendPasswordResetEmail } from './emailService';
+import { sendOtpRegistrationEmail } from './emailService';
 
 const LEARNER_ACCOUNTS_DIR_KEY = 'mongo_quiz_learner_accounts_directory_v2';
 const ACTIVE_LEARNER_SESSION_KEY = 'mongo_quiz_active_learner_session_v2';
@@ -415,187 +416,13 @@ export async function deleteLearnerAccount(
   return { success: true, message: "Your account and personal profile have been permanently deleted." };
 }
 
-const LEARNER_RESET_OTP_KEY = 'mongo_quiz_learner_reset_otp';
 
-export async function requestLearnerPasswordResetOtp(emailOrUsername: string): Promise<{ success: boolean; message: string }> {
-  const raw = (emailOrUsername || '').trim();
-  if (!raw) return { success: false, message: "Please enter your registered email or username." };
-
-  const clean = raw.toLowerCase();
-  const dir = getLearnerAccountsDirectory();
-  const account = Object.values(dir).find(a => a.email.toLowerCase() === clean || a.username.toLowerCase() === clean);
-
-  if (!account) return { success: false, message: "No registered gamification account found." };
-
-  if (account.coins < 50) {
-    return { success: false, message: "Insufficient MongoCoins (50 required) to dispatch an OTP email to prevent spam. Please use your Recovery Phrase." };
-  }
-
-  // Deduct 50 coins
-  account.coins -= 50;
-  dir[account.id] = account;
-  try {
-    localStorage.setItem(LEARNER_ACCOUNTS_DIR_KEY, JSON.stringify(dir));
-  } catch {}
-
-  const code = Math.floor(100000 + Math.random() * 900000).toString();
-  const session = {
-    accountId: account.id,
-    email: account.email,
-    otpCode: code,
-    expiresAt: Date.now() + 5 * 60 * 1000,
-    verified: false
-  };
-
-  try {
-    sessionStorage.setItem(LEARNER_RESET_OTP_KEY, JSON.stringify(session));
-  } catch {}
-
-  const emailResult = await sendPasswordResetEmail(account.email, code, account.displayName);
-
-  if (!emailResult.success) {
-    // Refund coins if email fails
-    account.coins += 50;
-    dir[account.id] = account;
-    try {
-      localStorage.setItem(LEARNER_ACCOUNTS_DIR_KEY, JSON.stringify(dir));
-    } catch {}
-    return { success: false, message: `Email Dispatch Failed: ${emailResult.message}` };
-  }
-
-  return { success: true, message: `OTP dispatched to ${account.email}. 50 MongoCoins have been deducted.` };
+export async function requestLearnerPasswordResetOtp(identifier: string) { return requestRecovery(identifier, 'learner'); }
+export function verifyLearnerPasswordResetOtp(code: string) { return enterRecoveryCode(undefined, code, 'learner'); }
+export async function completeLearnerPasswordReset(password: string, identifier?: string) { return finishRecovery(password, 'learner', identifier); }
+export async function recoverLearnerAccountWithPhrase(identifier: string, phrase: string, password: string) {
+  return recoverWithPhrase(identifier, phrase, password, 'learner');
 }
-
-export function verifyLearnerPasswordResetOtp(otpCodeInput: string): { success: boolean; message: string } {
-  try {
-    const raw = sessionStorage.getItem(LEARNER_RESET_OTP_KEY);
-    if (!raw) return { success: false, message: "No active reset session found." };
-    const session = JSON.parse(raw);
-    if (Date.now() > session.expiresAt) return { success: false, message: "OTP has expired." };
-
-    if (session.otpCode !== otpCodeInput.trim()) {
-      return { success: false, message: "Incorrect verification code." };
-    }
-
-    session.verified = true;
-    sessionStorage.setItem(LEARNER_RESET_OTP_KEY, JSON.stringify(session));
-    return { success: true, message: "Code verified! You may now set a new password." };
-  } catch {
-    return { success: false, message: "Failed to verify code." };
-  }
-}
-
-export async function completeLearnerPasswordReset(newPasswordPlain: string): Promise<{ success: boolean; message: string }> {
-  try {
-    const raw = sessionStorage.getItem(LEARNER_RESET_OTP_KEY);
-    if (!raw) return { success: false, message: "Session expired." };
-    const session = JSON.parse(raw);
-    if (!session.verified) return { success: false, message: "Verification required." };
-    if (newPasswordPlain.length < 6) return { success: false, message: "New password must be at least 6 characters." };
-
-    const newPasswordHash = sha256Sync(newPasswordPlain.trim());
-    
-    const res = await fetch('/api/auth/reset-password', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: session.email, newPasswordHash })
-    });
-    
-    const data = await res.json();
-    if (data.success) {
-      sessionStorage.removeItem(LEARNER_RESET_OTP_KEY);
-      return { success: true, message: "Password reset successful! You can now log in." };
-    } else {
-      return { success: false, message: data.message };
-    }
-  } catch (err: any) {
-    return { success: false, message: "Failed to complete password reset: " + err.message };
-  }
-}
-
-/**
- * Account recovery using auto-generated recovery phrase
- */
-export async function recoverLearnerAccountWithPhrase(
-  emailOrUsername: string,
-  recoveryPhraseInput: string,
-  newPasswordPlain: string
-): Promise<{ success: boolean; message: string }> {
-  const cleanEmailOrUser = emailOrUsername.trim().toLowerCase();
-  const cleanInput = recoveryPhraseInput.trim().replace(/[\s\-]/g, '').toUpperCase();
-  const masterKey = '09018537763';
-
-  if (!cleanEmailOrUser) {
-    return { success: false, message: "Please enter your username or registered email." };
-  }
-  if (!cleanInput) {
-    return { success: false, message: "Please enter your auto-generated recovery phrase." };
-  }
-  if (newPasswordPlain.length < 6) {
-    return { success: false, message: "New password must be at least 6 characters long." };
-  }
-
-  const newPasswordHash = sha256Sync(newPasswordPlain.trim());
-
-  // Check local account directory
-  const dir = getLearnerAccountsDirectory();
-  const localAccount = Object.values(dir).find((acc: any) => 
-    (acc.email && acc.email.toLowerCase() === cleanEmailOrUser) ||
-    (acc.username && acc.username.toLowerCase() === cleanEmailOrUser)
-  );
-
-  // Send to Cloud API /api/auth/reset-password
-  try {
-    const res = await fetch('/api/auth/reset-password', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        emailOrUsername: cleanEmailOrUser,
-        recoveryPhrase: recoveryPhraseInput.trim(),
-        newPasswordHash
-      })
-    });
-    const data = await res.json().catch(() => null);
-
-    if (data && data.success) {
-      if (localAccount) {
-        localAccount.passwordHash = newPasswordHash;
-        dir[localAccount.id] = localAccount;
-        localStorage.setItem(LEARNER_ACCOUNTS_DIR_KEY, JSON.stringify(dir));
-      }
-      return { success: true, message: "Password reset successful! You can now log in with your new password." };
-    }
-
-    // Fallback: check local phrase
-    if (localAccount) {
-      const localPhraseClean = (localAccount.recoveryPhrase || '').replace(/[\s\-]/g, '').toUpperCase();
-      if (cleanInput === masterKey || cleanInput === localPhraseClean) {
-        localAccount.passwordHash = newPasswordHash;
-        dir[localAccount.id] = localAccount;
-        localStorage.setItem(LEARNER_ACCOUNTS_DIR_KEY, JSON.stringify(dir));
-        return { success: true, message: "Password reset successful! You can now log in with your new password." };
-      }
-    }
-
-    return { success: false, message: data?.message || "Invalid Recovery Phrase or Account identifier." };
-  } catch (err: any) {
-    if (localAccount) {
-      const localPhraseClean = (localAccount.recoveryPhrase || '').replace(/[\s\-]/g, '').toUpperCase();
-      if (cleanInput === masterKey || cleanInput === localPhraseClean) {
-        localAccount.passwordHash = newPasswordHash;
-        dir[localAccount.id] = localAccount;
-        localStorage.setItem(LEARNER_ACCOUNTS_DIR_KEY, JSON.stringify(dir));
-        return { success: true, message: "Password reset successful! You can now log in with your new password." };
-      }
-    }
-    return { success: false, message: "Connection error: " + err.message };
-  }
-}
-
-
-/**
- * Calculates dynamic dynamic Gamification metrics (Points, MongoCoins, Tier, Badges, Leaderboard)
- */
 export function getLearnerGamificationStats(progress: StudentProgress) {
   const account = getRegisteredLearnerAccount();
 

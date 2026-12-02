@@ -6,6 +6,7 @@ import ts from 'typescript';
 
 const require = createRequire(import.meta.url);
 function load(path, imports = {}) {
+  imports = { '../_utils/errors.js': { publicError: (res) => res.status(500).json({ success: false, message: 'Please try again.' }) }, './_utils/errors.js': { publicError: (res) => res.status(500).json({ success: false, message: 'Please try again.' }) }, ...imports };
   const module = { exports: {} };
   const { outputText } = ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: false }

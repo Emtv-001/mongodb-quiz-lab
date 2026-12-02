@@ -10,7 +10,7 @@ const patterns = [
   /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/
 ];
 test('tracked files contain no credential-bearing MongoDB URIs or common secret formats', () => {
-  const files = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).split('\0').filter(Boolean);
+  const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], { encoding: 'utf8' }).split('\0').filter(Boolean);
   const findings = [];
   for (const file of files) {
     if (file.split('/').some(part => part === 'node_modules' || part === 'dist')) continue;
