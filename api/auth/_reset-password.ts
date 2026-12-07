@@ -87,7 +87,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           const consumed = await PasswordReset.findOneAndDelete({ _id: target, codeHash: challenge.codeHash, expiresAt: { $gt: new Date() } }, { session });
           if (!consumed) return;
         }
-        const result = await Model.updateOne({ _id: account._id, passwordHash: account.passwordHash }, { $set: { passwordHash: body.newPasswordHash } }, { session, runValidators: true });
+        const result = await Model.updateOne({ _id: account._id, passwordHash: account.passwordHash }, { $set: { passwordHash: body.newPasswordHash, passwordVersion: body.passwordVersion === 'sha256-v2' ? 'sha256-v2' : 'legacy' } }, { session, runValidators: true });
         if (result.matchedCount !== 1) throw new Error('Account changed during reset');
         await PasswordReset.deleteOne({ _id: target }, { session });
         updated = true;

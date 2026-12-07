@@ -94,6 +94,7 @@ export const LearnerRegistrationPage: React.FC<LearnerRegistrationPageProps> = (
   // Step 1: Request Registration OTP
   const handleRequestOtp = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (getRegisteredLearnerAccount()) { onRegistrationSuccess(); return; }
     if (emailCooldown > 0) return;
     setError(null);
     setSuccessMessage(null);
@@ -145,6 +146,7 @@ export const LearnerRegistrationPage: React.FC<LearnerRegistrationPageProps> = (
   // Step 2: Verify OTP and Provision Account
   const handleVerifyOtp = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (getRegisteredLearnerAccount()) { onRegistrationSuccess(); return; }
     setError(null);
     if (!otpCode || otpCode.trim().length !== 6) {
       setError('Please enter the 6-digit verification code sent to your email.');
@@ -160,8 +162,11 @@ export const LearnerRegistrationPage: React.FC<LearnerRegistrationPageProps> = (
         localStorage.removeItem('mongo_quiz_pending_referral_code');
         // Clean URL parameters without reloading
         if (typeof window !== 'undefined' && window.history) {
-          const cleanUrl = window.location.origin + window.location.pathname;
-          window.history.replaceState({}, document.title, cleanUrl);
+          const cleanUrl = new URL(window.location.href);
+          cleanUrl.searchParams.delete('ref');
+          cleanUrl.searchParams.delete('referral');
+          if (cleanUrl.searchParams.get('tab') === 'register') cleanUrl.searchParams.delete('tab');
+          window.history.replaceState(window.history.state, document.title, cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
         }
         onRegistrationSuccess();
       } else {

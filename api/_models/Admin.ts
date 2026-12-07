@@ -5,6 +5,7 @@ const AdminSchema = new mongoose.Schema({
   email: { type: String, required: true, unique: true, lowercase: true },
   displayName: { type: String, required: true },
   passwordHash: { type: String, required: true },
+  passwordVersion: { type: String, enum: ['legacy', 'sha256-v2'], default: 'legacy' },
   recoveryPhrase: { type: String, required: true },
   role: { type: String, required: true },
   permissions: { type: mongoose.Schema.Types.Mixed, required: true },

@@ -59,37 +59,20 @@ interface LearnerGamificationViewProps {
   onGoToPractice: () => void;
   onGoToMockExams: () => void;
   maintenanceMode?: boolean;
-  autoOpenRegister?: boolean;
 }
 
 export const LearnerGamificationView: React.FC<LearnerGamificationViewProps> = ({
   progress,
   onGoToPractice,
   onGoToMockExams,
-  maintenanceMode,
-  autoOpenRegister
+  maintenanceMode
 }) => {
   const [account, setAccount] = useState<RegisteredLearnerAccount | null>(() => getRegisteredLearnerAccount());
   const [stats, setStats] = useState(() => getLearnerGamificationStats(progress));
   const [activeLoadingTask, setActiveLoadingTask] = useState<string | null>(null);
 
   // Modal States
-  const [showRegisterModal, setShowRegisterModal] = useState(() => {
-    try {
-      const params = new URLSearchParams(window.location.search);
-      const urlRef = params.get('ref') || params.get('referral');
-      const tabParam = params.get('tab');
-      if ((urlRef && urlRef.trim()) || tabParam === 'register') {
-        return true;
-      }
-      const currentAcc = getRegisteredLearnerAccount();
-      const pendingRef = localStorage.getItem('mongo_quiz_pending_referral_code');
-      if ((autoOpenRegister || (pendingRef && pendingRef.trim())) && !currentAcc) {
-        return true;
-      }
-    } catch {}
-    return false;
-  });
+  const [showRegisterModal, setShowRegisterModal] = useState(false);
 
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [showRecoverModal, setShowRecoverModal] = useState(false);
@@ -185,28 +168,14 @@ export const LearnerGamificationView: React.FC<LearnerGamificationViewProps> = (
   const [claimReferralMsg, setClaimReferralMsg] = useState<{ text: string; isError: boolean } | null>(null);
   const [copiedReferral, setCopiedReferral] = useState<'code' | 'link' | null>(null);
 
-  // Auto-drive referral and registration flow
+  // Referral data can prefill fields, but never opens a registration modal.
   useEffect(() => {
-    try {
-      const params = new URLSearchParams(window.location.search);
-      const urlRef = params.get('ref') || params.get('referral');
-      const tabParam = params.get('tab');
-      const pendingRef = localStorage.getItem('mongo_quiz_pending_referral_code');
-      const code = (urlRef && urlRef.trim()) || (pendingRef && pendingRef.trim());
-
-      if (code) {
-        const clean = code.toUpperCase();
-        setRegReferralCode(clean);
-        if (urlRef || tabParam === 'register' || autoOpenRegister || !account) {
-          setShowRegisterModal(true);
-        } else if (!claimReferralCodeInput) {
-          setClaimReferralCodeInput(clean);
-        }
-      } else if (tabParam === 'register' || autoOpenRegister) {
-        setShowRegisterModal(true);
-      }
-    } catch {}
-  }, [account, autoOpenRegister]);
+    const code = localStorage.getItem('mongo_quiz_pending_referral_code')?.trim().toUpperCase();
+    if (code) {
+      setRegReferralCode(code);
+      if (account) setClaimReferralCodeInput(previous => previous || code);
+    }
+  }, [account]);
 
 
   const loadReferralData = async (accountId: string) => {
@@ -346,6 +315,8 @@ export const LearnerGamificationView: React.FC<LearnerGamificationViewProps> = (
     if (res.success && res.account) {
       refreshAccountState();
       setShowLoginModal(false);
+      setShowRegisterModal(false);
+      setShowRecoverModal(false);
       setLoginIdentifier('');
       setLoginPassword('');
     } else {
@@ -1378,7 +1349,7 @@ export const LearnerGamificationView: React.FC<LearnerGamificationViewProps> = (
       </div>
 
       {/* Modal: Register / Claim Gamification Profile */}
-      {showRegisterModal && (
+      {showRegisterModal && !account && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-fadeIn">
           <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-lg p-6 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">

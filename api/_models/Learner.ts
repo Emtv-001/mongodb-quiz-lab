@@ -19,6 +19,7 @@ const LearnerSchema = new mongoose.Schema({
   username: { type: String, required: true, unique: true, lowercase: true },
   displayName: { type: String, required: true },
   passwordHash: { type: String, required: true },
+  passwordVersion: { type: String, enum: ['legacy', 'sha256-v2'], default: 'legacy' },
   recoveryPhrase: { type: String, required: true },
   verified: { type: Boolean, default: false },
   coins: { type: Number, default: 0 },

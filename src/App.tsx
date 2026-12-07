@@ -26,6 +26,7 @@ import { EMTVLoader } from './components/common/EMTVLoader';
 import { useAuthHeartbeat } from './hooks/useAuthHeartbeat';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { recordSiteVisit } from './services/siteAnalytics';
+import { registrationIntent, initialTab, accountTab, savedNavigationTab, consumeRegistrationLink } from './services/navigation';
 
 export function App() {
   useAuthHeartbeat();
@@ -54,40 +55,19 @@ export function App() {
     };
   }, []);
 
-  // Detect referral code from link (e.g. ?ref=REF-ABCD or ?referral=REF-ABCD or ?tab=register)
+  // Consume entry links once; a stored referral must never force navigation.
   useEffect(() => {
-    try {
-      const params = new URLSearchParams(window.location.search);
-      const ref = params.get('ref') || params.get('referral');
-      const tab = params.get('tab');
-      if (ref && ref.trim()) {
-        const cleanRef = ref.trim().toUpperCase();
-        localStorage.setItem('mongo_quiz_pending_referral_code', cleanRef);
-        localStorage.removeItem('mongo_quiz_active_session');
-        setActiveSession(null);
-        setCurrentTab('register');
-      } else if (tab === 'register') {
-        localStorage.removeItem('mongo_quiz_active_session');
-        setActiveSession(null);
-        setCurrentTab('register');
-      }
-    } catch {}
+    const intent = registrationIntent(window.location.search);
+    if (intent.referral) localStorage.setItem('mongo_quiz_pending_referral_code', intent.referral);
+    if (intent.requested) consumeRegistrationLink();
   }, []);
 
   const [isAppLoading, setIsAppLoading] = useState(false);
   const [appLoadingMessage, setAppLoadingMessage] = useState('Synthesizing AI Questions...');
 
-  const [currentTab, setCurrentTab] = useState<NavTab>(() => {
-    try {
-      const params = new URLSearchParams(window.location.search);
-      const ref = params.get('ref') || params.get('referral');
-      const tab = params.get('tab');
-      if ((ref && ref.trim()) || tab === 'register') {
-        return 'register';
-      }
-    } catch {}
-    return (localStorage.getItem('mongo_quiz_last_tab') as NavTab) || 'dashboard';
-  });
+  const [currentTab, setCurrentTab] = useState<NavTab>(() => initialTab(
+    window.location.search, localStorage.getItem('mongo_quiz_last_tab'), Boolean(getActiveLearnerId())
+  ));
 
 
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
@@ -120,6 +100,10 @@ export function App() {
   useEffect(() => {
     void reloadDatabaseProgress();
     const accountChanged = () => {
+      if (getActiveLearnerId()) {
+        consumeRegistrationLink();
+        setCurrentTab(tab => accountTab(tab, true));
+      }
       if (loadedProgressOwner.current !== getActiveLearnerId()) void reloadDatabaseProgress();
     };
     const saved = () => { setDatabaseError(''); setProgress(loadProgress()); };
@@ -135,7 +119,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    localStorage.setItem('mongo_quiz_last_tab', currentTab);
+    localStorage.setItem('mongo_quiz_last_tab', savedNavigationTab(currentTab));
   }, [currentTab]);
 
   useEffect(() => {
@@ -199,7 +183,9 @@ export function App() {
     setIsConfigModalOpen(true);
   };
 
-  const handleSelectTab = (tab: NavTab) => {
+  const handleSelectTab = (requestedTab: NavTab) => {
+    const tab = accountTab(requestedTab, Boolean(getActiveLearnerId()));
+    consumeRegistrationLink();
     if (tab === 'practice') {
       handleStartQuiz('practice');
     } else if (tab === 'quiz') {
@@ -256,14 +242,7 @@ export function App() {
       );
     }
 
-    const hasReferralParam = typeof window !== 'undefined' && Boolean(
-      new URLSearchParams(window.location.search).get('ref') ||
-      new URLSearchParams(window.location.search).get('referral') ||
-      new URLSearchParams(window.location.search).get('tab') === 'register'
-    );
-
-    // If there is an ongoing or just-completed quiz session AND we are not driving straight to register
-    if (activeSession && !hasReferralParam) {
+    if (activeSession) {
       return (
         <QuizController
           session={activeSession}
@@ -276,7 +255,7 @@ export function App() {
     }
 
 
-    switch (currentTab) {
+    switch (accountTab(currentTab, Boolean(getActiveLearnerId()))) {
       case 'dashboard':
         return (
           <Dashboard
@@ -352,14 +331,6 @@ export function App() {
             onGoToPractice={() => handleStartQuiz('practice')}
             onGoToMockExams={() => handleSelectTab('mock-exam-selector')}
             maintenanceMode={Boolean(globalSiteConfig.maintenanceMode)}
-            autoOpenRegister={Boolean(
-              typeof window !== 'undefined' && (
-                new URLSearchParams(window.location.search).get('ref') ||
-                new URLSearchParams(window.location.search).get('referral') ||
-                new URLSearchParams(window.location.search).get('tab') === 'register' ||
-                localStorage.getItem('mongo_quiz_pending_referral_code')
-              )
-            )}
           />
         );
 

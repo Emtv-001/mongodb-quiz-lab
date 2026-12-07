@@ -12,6 +12,7 @@ import {
   DeletionStatement
 } from '../types/admin';
 import { sha256Sync } from './security';
+import { hashPassword, passwordLoginPayload, passwordVersion } from './passwordHash';
 import { ALL_DATASETS } from '../data/seedData';
 import { loadProgress } from './storage';
 import { sendAdminInvitationEmail } from './emailService';
@@ -276,13 +277,14 @@ export function saveAdminUsers(users: AdminUser[]): void {
 export async function authenticateAdminUser(usernameOrEmail: string, passwordCandidate: string): Promise<{ success: boolean; user?: AdminUser; error?: string }> {
   try {
     const clean = usernameOrEmail.trim().toLowerCase();
-    const passHash = sha256Sync(passwordCandidate.trim());
+    const proof = await passwordLoginPayload(passwordCandidate);
+    const passHash = proof.passwordHash;
 
     // 1. Try Cloud Authentication via MongoDB Atlas
     const res = await fetch('/api/admin/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: clean, passwordHash: passHash })
+      body: JSON.stringify({ username: clean, ...proof })
     });
     
     const data = await res.json().catch(() => null);
@@ -415,7 +417,7 @@ export async function acceptAdminInvitation(
       body: JSON.stringify({
         action: 'accept', invitationCode: cleanCode,
         username: details.username, email: details.email, displayName: details.displayName,
-        passwordHash: sha256Sync(details.passwordPlain.trim())
+        passwordHash: await hashPassword(details.passwordPlain), passwordVersion
       })
     });
     const data = await res.json();

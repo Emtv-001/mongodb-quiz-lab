@@ -74,7 +74,7 @@ function fixture(sharedEmail = false) {
     }) } }
   }).default;
   return {
-    async send(body) { const res = response(); await handler({ headers: {}, method: 'POST', body: { role: 'admin', emailOrUsername: 'uzooejims@gmail.com', ...body } }, res); return res; },
+    async send(body) { const res = response(); await handler({ headers: {}, method: 'POST', body: { role: 'admin', passwordVersion: 'sha256-v2', emailOrUsername: 'uzooejims@gmail.com', ...body } }, res); return res; },
     get account() { return account; }, get learner() { return learner; }, get code() { return sentCode; }, get lookups() { return lookups; },
     expire() { challenge.expiresAt = new Date(0); }, failMail() { mailWorks = false; }, failSave(value) { saveFails = value; }
   };
@@ -85,6 +85,7 @@ test('shared email: learner phrase reset never looks up or changes the admin acc
   const result = await f.send({ role: 'learner', recoveryPhrase: 'REC-LEARNER', newPasswordHash });
   assert.equal(result.data.success, true);
   assert.equal(f.learner.passwordHash, newPasswordHash);
+  assert.equal(f.learner.passwordVersion, 'sha256-v2');
   assert.equal(f.account.passwordHash, 'old');
   assert.equal(f.lookups, 0);
 });
@@ -122,7 +123,7 @@ test('shared email: browser reset sessions stay separate by account type', async
     calls.push(JSON.parse(options.body));
     return { ok: true, json: async () => ({ success: true, message: 'Done.' }) };
   };
-  const client = load('../src/services/passwordRecovery.ts', { './security': { sha256Sync: () => newPasswordHash } });
+  const client = load('../src/services/passwordRecovery.ts', { './passwordHash': { hashPassword: async () => newPasswordHash, passwordVersion: 'sha256-v2' } });
   await client.requestRecovery('shared@example.test', 'learner');
   await client.requestRecovery('shared@example.test', 'admin');
   client.enterRecoveryCode('shared@example.test', '123456', 'learner');
@@ -140,6 +141,7 @@ test('admin aliases accept the current password and do not accept an old cached 
   let issuedSession = false;
   const handler = load('../api/admin/auth/login.ts', {
     '../../_utils/db.js': { default: async () => {} },
+    '../../_utils/passwords.js': load('../api/_utils/passwords.ts'),
     '../../_utils/errors.js': errorHelper,
     '../../_utils/analyticsSession.js': { clearAnalyticsSession() {}, setAnalyticsSession() { issuedSession = true; } },
     '../../_models/Admin.js': { default: {
@@ -222,7 +224,7 @@ test('failed database save keeps the reset usable and never leaks database error
 test('frontend handles non-JSON and technical responses without leaking details', async () => {
   const data = new Map();
   globalThis.sessionStorage = { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value), removeItem: key => data.delete(key) };
-  const client = load('../src/services/passwordRecovery.ts', { './security': { sha256Sync: () => newPasswordHash } });
+  const client = load('../src/services/passwordRecovery.ts', { './passwordHash': { hashPassword: async () => newPasswordHash, passwordVersion: 'sha256-v2' } });
   globalThis.fetch = async () => ({ ok: false, json: async () => { throw new SyntaxError('Unexpected token'); } });
   assert.doesNotMatch((await client.requestRecovery('admin', 'admin')).message, /Unexpected token/);
   assert.equal(data.size, 0);

@@ -74,7 +74,7 @@ test('welcome and referral bonuses do not raise levels, but learning does', () =
   globalThis.localStorage = memory();
   globalThis.sessionStorage = memory();
   const service = load('../src/services/learnerService.ts', {
-    './adminService': {}, './security': {}, './storage': {}, './emailService': {}, './passwordRecovery': {}
+    './adminService': {}, './security': {}, './storage': {}, './emailService': {}, './passwordRecovery': {}, './passwordHash': {}
   });
   const progress = { questionsAttempted: 0, questionsCorrect: 0, currentStreak: 0, completedSessions: [] };
   for (const referral of [false, true]) {

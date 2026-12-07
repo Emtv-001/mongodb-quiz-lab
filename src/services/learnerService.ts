@@ -8,7 +8,7 @@ import {
   LearnerTier
 } from '../types';
 import { generateRecoveryPhrase, recordDeletionStatement, addAuditLog } from './adminService';
-import { sha256Sync } from './security';
+import { hashPassword, passwordLoginPayload, passwordVersion } from './passwordHash';
 import { loadProgress, fetchDatabaseProgress, persistDatabaseProgress, initializeNewLearnerProgress } from './storage';
 import { sendOtpRegistrationEmail } from './emailService';
 
@@ -194,7 +194,8 @@ export async function verifyLearnerRegistrationOtp(
         email: session.email,
         username: session.username,
         displayName: session.displayName,
-        passwordHash: sha256Sync(session.passwordPlain),
+        passwordHash: await hashPassword(session.passwordPlain),
+        passwordVersion,
         recoveryPhrase: session.recoveryPhrase,
         referralCode: session.referralCode
       })
@@ -294,7 +295,7 @@ export async function loginLearner(
 ): Promise<{ success: boolean; message: string; account?: RegisteredLearnerAccount }> {
   try {
     const clean = emailOrUsername.trim().toLowerCase();
-    const inputHash = sha256Sync(passwordPlain.trim());
+    const proof = await passwordLoginPayload(passwordPlain);
 
     // 1. Try Cloud Authentication
     const response = await fetch('/api/auth/login', {
@@ -302,7 +303,7 @@ export async function loginLearner(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         emailOrUsername: clean,
-        passwordHash: inputHash
+        ...proof
       })
     });
 
@@ -375,8 +376,8 @@ export async function deleteLearnerAccount(
 
   // Security check: verify password before permanent deletion
   if (passwordPlain) {
-    const inputHash = sha256Sync(passwordPlain.trim());
-    if (inputHash !== account.passwordHash) {
+    const proof = await passwordLoginPayload(passwordPlain);
+    if (proof.passwordHash !== account.passwordHash && proof.legacyPasswordHash !== account.passwordHash) {
       return { success: false, message: "Incorrect password. Please enter your valid password to confirm deletion." };
     }
   }

@@ -1,4 +1,4 @@
-import { sha256Sync } from './security';
+import { hashPassword, passwordVersion } from './passwordHash';
 
 export function safeUserMessage(value: unknown, fallback = 'We could not complete your request. Please try again shortly.'): string {
   if (typeof value !== 'string' || !value.trim() || value.length > 350 ||
@@ -38,7 +38,7 @@ export async function finishRecovery(password: string, role: 'admin' | 'learner'
   try {
     const session = JSON.parse(sessionStorage.getItem(key(role)) || 'null');
     if (!session?.code || Date.now() > session.expiresAt || (identifier && session.identifier.toLowerCase() !== identifier.trim().toLowerCase())) return { success: false, message: 'Please request and enter a new verification code.' };
-    const result = await call({ role, emailOrUsername: session.identifier, otpCode: session.code, newPasswordHash: sha256Sync(password.trim()) });
+    const result = await call({ role, emailOrUsername: session.identifier, otpCode: session.code, newPasswordHash: await hashPassword(password), passwordVersion });
     if (result.success) sessionStorage.removeItem(key(role));
     return result;
   } catch { return { success: false, message: 'Please request a new verification code.' }; }
@@ -46,5 +46,5 @@ export async function finishRecovery(password: string, role: 'admin' | 'learner'
 export async function recoverWithPhrase(identifier: string, phrase: string, password: string, role: 'admin' | 'learner') {
   if (!identifier.trim() || !phrase.trim()) return { success: false, message: 'Enter your registered email or username and recovery phrase.' };
   if (password.trim().length < 6) return { success: false, message: 'New password must be at least six characters long.' };
-  return call({ role, emailOrUsername: identifier.trim(), recoveryPhrase: phrase.trim(), newPasswordHash: sha256Sync(password.trim()) });
+  return call({ role, emailOrUsername: identifier.trim(), recoveryPhrase: phrase.trim(), newPasswordHash: await hashPassword(password), passwordVersion });
 }

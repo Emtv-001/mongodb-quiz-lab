@@ -80,6 +80,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       username: cleanUsername,
       displayName: displayName || cleanUsername,
       passwordHash,
+      passwordVersion: req.body.passwordVersion === 'sha256-v2' ? 'sha256-v2' : 'legacy',
       recoveryPhrase,
       coins: totalCoins,
       xp: totalXp,

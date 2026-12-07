@@ -36,7 +36,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             [user] = await Admin.create([{
               username: username.trim().toLowerCase(), email: email.trim().toLowerCase(),
               displayName: typeof displayName === 'string' && displayName.trim() ? displayName.trim() : username.trim(),
-              passwordHash, recoveryPhrase: invite.recoveryPhrase, role: invite.role,
+              passwordHash, passwordVersion: req.body.passwordVersion === 'sha256-v2' ? 'sha256-v2' : 'legacy', recoveryPhrase: invite.recoveryPhrase, role: invite.role,
               permissions: invite.permissions, status: 'active', createdBy: invite.createdBy
             }], { session });
             await AdminInvite.updateOne({ _id: invite._id }, { $set: { acceptedBy: user._id } }, { session });
