@@ -27,8 +27,11 @@ const server = createServer(async (req, res) => {
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const base = 'http://127.0.0.1:' + server.address().port;
 const browser = await puppeteer.launch({ headless: true, args: ['--no-proxy-server'], executablePath: process.env.TEST_BROWSER_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe' });
-async function open({ signedIn = false, savedTab = 'learner-hub', pending = 'REF-OLD', search = '' } = {}) {
+const controls = new WeakMap();
+async function open({ signedIn = false, savedTab = 'learner-hub', pending = 'REF-OLD', search = '', progressFailure = 0 } = {}) {
   const page = await browser.newPage();
+  const control = { progressFailure, progressReads: 0, progressWrites: 0, cookieClears: 0 };
+  controls.set(page, control);
   await page.setRequestInterception(true);
   page.on('request', request => {
     const url = new URL(request.url());
@@ -37,9 +40,17 @@ async function open({ signedIn = false, savedTab = 'learner-hub', pending = 'REF
     let data = { success: true };
     if (url.pathname === '/api/config') data.config = {};
     if (url.pathname === '/api/questions') data.questions = [];
-    if (url.pathname === '/api/auth/login') data.user = account;
+    if (url.pathname === '/api/auth/login') { data.user = account; control.progressFailure = 0; }
     if (url.pathname === '/api/auth/verify') data = { valid: true, user: account };
-    if (url.pathname === '/api/learners/progress') data.progress = {};
+    if (url.pathname === '/api/learners/progress') {
+      if (request.method() === 'DELETE') control.cookieClears++;
+      if (request.method() === 'POST') control.progressWrites++;
+      if (request.method() === 'GET') {
+        control.progressReads++;
+        if (control.progressFailure) return request.respond({ status: control.progressFailure, contentType: 'text/plain', body: 'An upstream server error' });
+      }
+      data.progress = { questionsAttempted: 27 };
+    }
     if (url.pathname === '/api/auth/referrals') Object.assign(data, { referrals: [], referralCode: 'REF-SAMPLE' });
     return request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(data) });
   });
@@ -102,5 +113,33 @@ try {
   }, vectors);
   assert.deepEqual(actual, vectors.map(value => createHash('sha256').update(value).digest('hex')), 'Browser password hashing must match standard UTF-8 hashes.');
   await page.close();
-  console.log('PASS: referral/cancellation, signed-in refresh, stale registration, post-login remount, and standard password hashing.');
+
+  page = await open({ signedIn: true, savedTab: 'mock-exam-selector', progressFailure: 401 });
+  await page.waitForFunction(() => document.querySelector('main')?.textContent.includes('Please sign in again'));
+  assert.ok(!(await page.$eval('main', node => node.textContent)).includes('Loading your saved progress'));
+  assert.equal(controls.get(page).progressWrites, 0, 'A failed load must never write empty progress.');
+  await page.evaluate(() => [...document.querySelectorAll('main button')].find(button => button.textContent === 'Sign in again').click());
+  await page.waitForSelector('input[placeholder="Enter email or username..."]');
+  assert.equal(controls.get(page).cookieClears, 0, 'Reauthentication must not clear a different tab\'s cookie.');
+  await page.type('input[placeholder="Enter email or username..."]', account.email);
+  await page.type('input[placeholder="Enter password..."]', 'synthetic-test-password');
+  await page.$eval('input[placeholder="Enter password..."]', node => node.form.requestSubmit());
+  await page.waitForFunction(() => document.querySelector('main')?.textContent.includes('Sample Learner') && !document.querySelector('main input[type=password]'));
+  assert.equal(await passwordFields(page), 0, 'Reauthentication must not open registration.');
+  assert.ok(controls.get(page).progressReads >= 2, 'Signing in must reload database progress.');
+  await page.reload({ waitUntil: 'networkidle0' });
+  assert.equal(await passwordFields(page), 0);
+  await page.close();
+
+  page = await open({ signedIn: true, progressFailure: 503 });
+  await page.waitForFunction(() => document.querySelector('main')?.textContent.includes('Your saved progress could not load'));
+  assert.ok(!(await page.$eval('main', node => node.textContent)).includes('upstream server error'));
+  assert.equal(controls.get(page).progressWrites, 0);
+  controls.get(page).progressFailure = 0;
+  await page.evaluate(() => [...document.querySelectorAll('main button')].find(button => button.textContent === 'Try again').click());
+  await page.waitForFunction(() => document.querySelector('main')?.textContent.includes('Sample Learner'));
+  assert.equal(await passwordFields(page), 0, 'A temporary failure must preserve the signed-in account.');
+  await page.close();
+
+  console.log('PASS: registration/refresh, password hashing, expired-session sign-in, and temporary-error retry.');
 } finally { await browser.close(); await new Promise(resolve => server.close(resolve)); }

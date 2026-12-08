@@ -59,13 +59,17 @@ interface LearnerGamificationViewProps {
   onGoToPractice: () => void;
   onGoToMockExams: () => void;
   maintenanceMode?: boolean;
+  requestSignIn?: boolean;
+  onSignInRequestHandled?: () => void;
 }
 
 export const LearnerGamificationView: React.FC<LearnerGamificationViewProps> = ({
   progress,
   onGoToPractice,
   onGoToMockExams,
-  maintenanceMode
+  maintenanceMode,
+  requestSignIn,
+  onSignInRequestHandled
 }) => {
   const [account, setAccount] = useState<RegisteredLearnerAccount | null>(() => getRegisteredLearnerAccount());
   const [stats, setStats] = useState(() => getLearnerGamificationStats(progress));
@@ -75,6 +79,11 @@ export const LearnerGamificationView: React.FC<LearnerGamificationViewProps> = (
   const [showRegisterModal, setShowRegisterModal] = useState(false);
 
   const [showLoginModal, setShowLoginModal] = useState(false);
+  useEffect(() => {
+    if (!requestSignIn) return;
+    if (!getRegisteredLearnerAccount()) setShowLoginModal(true);
+    onSignInRequestHandled?.();
+  }, [requestSignIn, onSignInRequestHandled]);
   const [showRecoverModal, setShowRecoverModal] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
 

@@ -2,8 +2,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import { getSiteCustomization, DEFAULT_SITE_CONFIG } from './services/adminService';
 import { MongoTopic, QuizMode, QuizSession } from './types';
 import { createSession } from './services/quizEngine';
-import { loadProgress, saveProgress, fetchDatabaseProgress, getActiveLearnerId } from './services/storage';
-import { syncProgressToAtlas, logoutLearner } from './services/learnerService';
+import { loadProgress, saveProgress, fetchDatabaseProgress, getActiveLearnerId, ProgressLoadError } from './services/storage';
+import { syncProgressToAtlas, logoutLearner, saveRegisteredLearnerAccount } from './services/learnerService';
 import { Navbar } from './components/layout/Navbar';
 import { Sidebar, NavTab } from './components/layout/Sidebar';
 import { SeedDataModal } from './components/common/SeedDataModal';
@@ -78,22 +78,29 @@ export function App() {
   const [activeSession, setActiveSession] = useState<QuizSession | null>(null);
   const [progressReady, setProgressReady] = useState(!getActiveLearnerId());
   const [databaseError, setDatabaseError] = useState('');
+  const [signInRequired, setSignInRequired] = useState(false);
+  const [requestSignIn, setRequestSignIn] = useState(false);
   const loadedProgressOwner = useRef<string | null | undefined>(undefined);
+  const progressLoadSequence = useRef(0);
   const [progress, setProgress] = useState(loadProgress());
 
   const reloadDatabaseProgress = async () => {
     const owner = getActiveLearnerId();
+    const sequence = ++progressLoadSequence.current;
     loadedProgressOwner.current = owner;
     setProgressReady(false);
     setDatabaseError('');
+    setSignInRequired(false);
     try {
       await fetchDatabaseProgress();
-      if (getActiveLearnerId() !== owner) return;
+      if (getActiveLearnerId() !== owner || sequence !== progressLoadSequence.current) return;
       setProgress(loadProgress());
       setActiveSession(loadProgress().activeSession ?? null);
       setProgressReady(true);
-    } catch {
-      setDatabaseError('Unable to load your saved progress. Check your connection and retry.');
+    } catch (error) {
+      if (getActiveLearnerId() !== owner || sequence !== progressLoadSequence.current) return;
+      setSignInRequired(error instanceof ProgressLoadError && error.signInRequired);
+      setDatabaseError(error instanceof ProgressLoadError ? error.message : 'We could not load your saved progress. Please try again.');
     }
   };
 
@@ -107,13 +114,23 @@ export function App() {
       if (loadedProgressOwner.current !== getActiveLearnerId()) void reloadDatabaseProgress();
     };
     const saved = () => { setDatabaseError(''); setProgress(loadProgress()); };
+    const loaded = () => {
+      loadedProgressOwner.current = getActiveLearnerId();
+      setProgress(loadProgress());
+      setActiveSession(loadProgress().activeSession ?? null);
+      setProgressReady(true);
+      setSignInRequired(false);
+      setDatabaseError('');
+    };
     const failed = (event: Event) => setDatabaseError((event as CustomEvent<string>).detail);
     window.addEventListener('learner_account_updated', accountChanged);
     window.addEventListener('progress_database_saved', saved);
+    window.addEventListener('progress_database_loaded', loaded);
     window.addEventListener('progress_database_error', failed);
     return () => {
       window.removeEventListener('learner_account_updated', accountChanged);
       window.removeEventListener('progress_database_saved', saved);
+      window.removeEventListener('progress_database_loaded', loaded);
       window.removeEventListener('progress_database_error', failed);
     };
   }, []);
@@ -142,6 +159,7 @@ export function App() {
   const isStartingQuizRef = useRef(false);
 
   const handleStartQuiz = async (mode: QuizMode, topic?: MongoTopic, mockExamId?: string, extraOptions?: Partial<QuizSetupOptions>) => {
+    if (!progressReady) return;
     if (globalSiteConfig.maintenanceMode && currentTab !== 'admin') {
       alert("🛠️ Scheduled Maintenance: Live quiz generation and scoring are temporarily offline while administrators perform system updates. Please check back shortly!");
       return;
@@ -331,6 +349,8 @@ export function App() {
             onGoToPractice={() => handleStartQuiz('practice')}
             onGoToMockExams={() => handleSelectTab('mock-exam-selector')}
             maintenanceMode={Boolean(globalSiteConfig.maintenanceMode)}
+            requestSignIn={requestSignIn}
+            onSignInRequestHandled={() => setRequestSignIn(false)}
           />
         );
 
@@ -377,13 +397,11 @@ export function App() {
       )}
 
       {isAppLoading && <EMTVLoader message={appLoadingMessage} />}
-      {databaseError && <div role="alert" className="fixed top-0 inset-x-0 z-[100] bg-red-950 p-4 text-white">
-        {databaseError}{' '}
-        <button onClick={() => {
-          if (!progressReady) void reloadDatabaseProgress();
-          else void syncProgressToAtlas().catch(() => setDatabaseError('Save failed. Please retry.'));
-        }}>Retry</button>
-        {!progressReady && <button onClick={() => { logoutLearner(); setCurrentTab('learner-hub'); }}>Sign out</button>}
+      {databaseError && progressReady && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 bg-red-950 px-6 py-4 text-white">
+        <p>{databaseError}</p>
+        <button className="rounded-lg border border-red-300 px-4 py-2 font-semibold hover:bg-red-900" onClick={() => {
+          void syncProgressToAtlas().catch(() => setDatabaseError('Your progress could not be saved. Keep this page open and retry.'));
+        }}>Retry save</button>
       </div>}
       {/* Top Navbar */}
       <Navbar
@@ -407,7 +425,25 @@ export function App() {
         {/* Content View Area */}
         <main ref={mainContentRef} className="flex-1 h-full overflow-y-auto overscroll-contain touch-pan-y p-4 sm:p-6 lg:p-8 min-w-0 w-full max-w-full">
           <ErrorBoundary fallbackName="Main View">
-            {progressReady ? renderContent() : <p role="status">Loading your saved progress…</p>}
+            {progressReady ? renderContent() : databaseError ? (
+              <section role="alert" className="mx-auto mt-8 max-w-xl rounded-2xl border border-slate-700 bg-slate-900 p-6 sm:p-8">
+                <h1 className="text-xl font-bold text-white">{signInRequired ? 'Please sign in again' : 'Your saved progress could not load'}</h1>
+                <p className="mt-3 text-slate-300">{databaseError}</p>
+                <p className="mt-2 text-sm text-slate-400">Your saved progress has not been changed.</p>
+                <div className="mt-6 flex flex-wrap gap-3">
+                  {signInRequired ? <button className="rounded-lg bg-emerald-500 px-5 py-3 font-bold text-slate-950 hover:bg-emerald-400" onClick={() => {
+                    setRequestSignIn(true);
+                    setCurrentTab('learner-hub');
+                    setActiveSession(null);
+                    // Clear only this tab's stale account marker. Do not clear another tab's cookie.
+                    saveRegisteredLearnerAccount(null);
+                  }}>Sign in again</button> : <>
+                    <button className="rounded-lg bg-emerald-500 px-5 py-3 font-bold text-slate-950 hover:bg-emerald-400" onClick={() => void reloadDatabaseProgress()}>Try again</button>
+                    <button className="rounded-lg border border-slate-600 px-5 py-3 font-semibold text-white hover:bg-slate-800" onClick={() => { logoutLearner(); setCurrentTab('learner-hub'); }}>Sign out</button>
+                  </>}
+                </div>
+              </section>
+            ) : <p role="status">Loading your saved progress…</p>}
           </ErrorBoundary>
         </main>
 

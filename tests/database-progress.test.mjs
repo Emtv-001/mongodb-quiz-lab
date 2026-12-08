@@ -8,7 +8,7 @@ function load(path, imports) {
   imports = { '../_utils/errors.js': { publicError: (res) => res.status(500).json({ success: false, message: 'Please try again.' }) }, './_utils/errors.js': { publicError: (res) => res.status(500).json({ success: false, message: 'Please try again.' }) }, ...imports };
   const module = { exports: {} };
   const { outputText } = ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: false }
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: false }
   });
   new Function('require', 'module', 'exports', outputText)(name => {
     if (!(name in imports)) throw new Error('Unexpected dependency: ' + name);
@@ -62,7 +62,59 @@ test('database zeros and complete review records replace browser data without lo
   assert.deepEqual(written.progressData.activeSession, review);
   globalThis.fetch = async () => ({ ok: false, json: async () => ({ success: false }) });
   await assert.rejects(storage.persistDatabaseProgress(), /could not be saved/);
-  await assert.rejects(storage.fetchDatabaseProgress(), /Could not load/);
+  await assert.rejects(storage.fetchDatabaseProgress(), /could not load/i);
+});
+
+test('expired sessions, non-JSON responses and network failures have distinct safe recovery errors', async () => {
+  globalThis.sessionStorage = { getItem: () => id };
+  globalThis.window = { dispatchEvent() {} };
+  const storage = load('../src/services/storage.ts', {
+    './security': { getOrCreateLearnerIdentity: () => ({ pseudonym: 'learner' }), computeProgressDigest: () => 'test' }
+  });
+  // A 401 must still require sign-in when the upstream body is not JSON.
+  globalThis.fetch = async () => ({ status: 401, ok: false, json: async () => { throw new Error('Unexpected token'); } });
+  await assert.rejects(storage.fetchDatabaseProgress(), error => error instanceof storage.ProgressLoadError && error.signInRequired && /Sign in again/.test(error.message));
+  for (const response of [
+    async () => ({ status: 500, ok: false, json: async () => { throw new Error('private database details'); } }),
+    async () => { throw new Error('connection failed'); }
+  ]) {
+    globalThis.fetch = response;
+    await assert.rejects(storage.fetchDatabaseProgress(), error => error instanceof storage.ProgressLoadError && !error.signInRequired && !/private|Unexpected token/.test(error.message));
+  }
+});
+
+test('concurrent progress loads share one request and a failed request can be retried', async () => {
+  globalThis.sessionStorage = { getItem: () => id };
+  const events = [];
+  globalThis.window = { dispatchEvent: event => events.push(event.type) };
+  const storage = load('../src/services/storage.ts', {
+    './security': { getOrCreateLearnerIdentity: () => ({ pseudonym: 'learner' }), computeProgressDigest: () => 'test' }
+  });
+  let requests = 0;
+  let resolve;
+  globalThis.fetch = async () => { requests++; return new Promise(done => { resolve = done; }); };
+  const first = storage.fetchDatabaseProgress();
+  const second = storage.fetchDatabaseProgress();
+  await new Promise(done => setImmediate(done));
+  assert.equal(requests, 1);
+  resolve({ status: 401, ok: false });
+  await Promise.all([assert.rejects(first), assert.rejects(second)]);
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ success: true, progress: { questionsAttempted: 27 } }) });
+  await storage.fetchDatabaseProgress();
+  assert.equal(storage.loadProgress().questionsAttempted, 27);
+  assert.deepEqual(events, ['progress_database_loaded']);
+});
+
+test('a missing progress session is rejected before connecting to the database', async () => {
+  const handler = load('../api/learners/progress.ts', {
+    '../_utils/db.js': { default: async () => { throw new Error('Must not connect'); } },
+    '../_utils/learnerSession.js': { readLearnerSession: () => undefined, clearLearnerSession() {} },
+    '../_models/Progress.js': { default: {} }, '../_models/Learner.js': { default: {} }
+  }).default;
+  const res = { setHeader() {}, status(code) { this.code = code; return this; }, json(data) { this.data = data; return this; } };
+  await handler({ headers: {}, method: 'GET', query: { learnerId: id } }, res);
+  assert.equal(res.code, 401);
+  assert.equal(res.data.code, 'SIGN_IN_REQUIRED');
 });
 
 test('progress writes cannot replace ownership or database identifiers', async () => {

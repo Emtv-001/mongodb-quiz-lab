@@ -88,6 +88,16 @@ let currentProgress: StudentProgress | undefined;
 let ready = false;
 let writeQueue: Promise<void> = Promise.resolve();
 
+export class ProgressLoadError extends Error {
+  constructor(public readonly signInRequired: boolean) {
+    super(signInRequired
+      ? 'Your sign-in session has ended. Sign in again to load your saved progress.'
+      : 'We could not load your saved progress. Please check your connection and try again.');
+  }
+}
+
+let pendingLoad: { owner: string; promise: Promise<void> } | undefined;
+
 export function mergeGuestProgressIntoRegisteredAccount(_learnerId: string): void {
   // Guest activity is not imported into registered accounts.
 }
@@ -114,10 +124,28 @@ export async function fetchDatabaseProgress(): Promise<void> {
   const owner = getActiveLearnerId();
   loadProgress();
   if (!owner) return;
+  if (pendingLoad?.owner === owner) return pendingLoad.promise;
+  const promise = loadDatabaseProgress(owner);
+  pendingLoad = { owner, promise };
+  try { await promise; }
+  finally { if (pendingLoad?.promise === promise) pendingLoad = undefined; }
+}
+
+async function loadDatabaseProgress(owner: string): Promise<void> {
   await writeQueue;
-  const response = await fetch('/api/learners/progress?learnerId=' + encodeURIComponent(owner), { cache: 'no-store' });
-  const data = await response.json();
-  if (!response.ok || !data.success || !data.progress) throw new Error('Could not load your saved progress. Please retry.');
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 20000);
+  let data: any;
+  try {
+    const response = await fetch('/api/learners/progress?learnerId=' + encodeURIComponent(owner), {
+      cache: 'no-store', credentials: 'same-origin', signal: controller.signal
+    });
+    if (response.status === 401) throw new ProgressLoadError(true);
+    data = await response.json().catch(() => null);
+    if (!response.ok || !data?.success || !data.progress) throw new ProgressLoadError(false);
+  } catch (error) {
+    throw error instanceof ProgressLoadError ? error : new ProgressLoadError(false);
+  } finally { clearTimeout(timeout); }
   if (getActiveLearnerId() !== owner) return;
   if (data.accountStats) {
     const service = await import('./learnerService');
@@ -125,6 +153,7 @@ export async function fetchDatabaseProgress(): Promise<void> {
     const account = service.getRegisteredLearnerAccount();
     if (account?.id === owner) service.saveRegisteredLearnerAccount({ ...account, ...data.accountStats });
   }
+  if (getActiveLearnerId() !== owner) return;
   const initial = getInitialProgress();
   const { _id, learnerId: _databaseOwner, __v, ...saved } = data.progress;
   void _id; void _databaseOwner; void __v;

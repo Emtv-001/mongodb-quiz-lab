@@ -13,12 +13,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(204).end();
   }
   try {
-    await connectToDatabase();
     const session = readLearnerSession(req);
     const ownerId = req.method === 'GET' ? req.query.learnerId : req.body?.learnerId;
-    if (!session || session.id !== ownerId) return res.status(401).json({ success: false, message: 'Sign out and sign in online to access your saved progress.' });
+    if (!session || session.id !== ownerId) return res.status(401).json({ success: false, code: 'SIGN_IN_REQUIRED', message: 'Please sign in again to load your saved progress.' });
+    await connectToDatabase();
     const owner = await Learner.findById(session.id);
-    if (!owner || !session.authenticates(owner.passwordHash)) return res.status(401).json({ success: false, message: 'Please sign in again.' });
+    if (!owner || !session.authenticates(owner.passwordHash)) return res.status(401).json({ success: false, code: 'SIGN_IN_REQUIRED', message: 'Please sign in again to load your saved progress.' });
     
     if (req.method === 'GET') {
       const { learnerId } = req.query;
