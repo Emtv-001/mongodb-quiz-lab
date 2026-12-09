@@ -1,30 +1,38 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
+import { requireAdmin } from './_utils/adminAccess.js';
+import { publicError } from './_utils/errors.js';
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method Not Allowed' });
   }
 
+  try {
+    if (!await requireAdmin(req, res, 'super-admin')) return;
+    return await deliverEmail(req.body, res);
+  } catch (error) {
+    return publicError(res, error);
+  }
+}
+
+export async function deliverEmail(body: VercelRequest['body'], res: VercelResponse) {
   const {
     to,
     subject,
     text,
     html,
-    resendApiKey,
-    brevoApiKey,
-    customWebhookUrl,
     senderName = 'MongoDB Quiz Lab',
     senderEmail = 'monodbquizlab@emtvtech.com'
-  } = req.body || {};
+  } = body || {};
 
-  const cleanTo = (to || '').trim().toLowerCase();
-  if (!cleanTo || !cleanTo.includes('@') || !cleanTo.includes('.')) {
+  const cleanTo = typeof to === 'string' ? to.trim().toLowerCase() : '';
+  if (!/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(cleanTo) || cleanTo.length > 254) {
     return res.status(400).json({ success: false, error: 'Invalid recipient email address.' });
   }
 
-  const activeResendKey = resendApiKey || process.env.RESEND_API_KEY;
-  const activeBrevoKey = brevoApiKey || process.env.BREVO_API_KEY;
-  const activeWebhook = customWebhookUrl || process.env.CUSTOM_WEBHOOK_URL;
+  const activeResendKey = process.env.RESEND_API_KEY;
+  const activeBrevoKey = process.env.BREVO_API_KEY;
+  const activeWebhook = process.env.CUSTOM_WEBHOOK_URL;
 
   // 1. Resend API
   if (activeResendKey) {

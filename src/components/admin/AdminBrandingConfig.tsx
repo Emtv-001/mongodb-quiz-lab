@@ -38,15 +38,26 @@ export const AdminBrandingConfig: React.FC<AdminBrandingConfigProps> = ({ curren
   
   const handleToggleMaintenance = async (newVal: boolean) => {
     const updated = { ...config, maintenanceMode: newVal };
-    setConfig(updated);
-    await saveSiteCustomization(updated, currentAdminUsername);
+    try {
+      await saveSiteCustomization(updated, currentAdminUsername);
+      setConfig(updated);
+    } catch (error) {
+      setStatusMessage(error instanceof Error ? error.message : 'Could not save site settings.');
+      return;
+    }
     setStatusMessage(newVal ? "⚠️ Maintenance Mode activated! Non-admin learners are now notified." : "✓ Maintenance Mode deactivated. Site is now open.");
     setTimeout(() => setStatusMessage(null), 3500);
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    await saveSiteCustomization(config, currentAdminUsername);
+    try {
+      await saveSiteCustomization(config, currentAdminUsername);
+      setConfig(previous => ({ ...previous, geminiApiKey: undefined }));
+    } catch (error) {
+      setStatusMessage(error instanceof Error ? error.message : 'Could not save site settings.');
+      return;
+    }
     setStatusMessage("Site branding & navigation configuration saved successfully! (Changes live)");
     setTimeout(() => setStatusMessage(null), 3500);
   };
@@ -91,8 +102,13 @@ export const AdminBrandingConfig: React.FC<AdminBrandingConfigProps> = ({ curren
         },
         footerText: "EMTVTech Learning Hub • Practical Assessment Platform"
       };
-      setConfig(defaults);
-      await saveSiteCustomization(defaults, currentAdminUsername);
+      try {
+        await saveSiteCustomization(defaults, currentAdminUsername);
+        setConfig(defaults);
+      } catch (error) {
+        setStatusMessage(error instanceof Error ? error.message : 'Could not reset site settings.');
+        return;
+      }
       setStatusMessage("Reset to defaults.");
       setTimeout(() => setStatusMessage(null), 3000);
     }

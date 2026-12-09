@@ -363,9 +363,7 @@ export interface LearnerOtpSession {
   email: string;
   username: string;
   displayName: string;
-  passwordPlain: string;
-  otpCode: string;
-  recoveryPhrase: string;
+  passwordHash: string;
   expiresAt: number;
   requestedAt?: number;
   referralCode?: string;

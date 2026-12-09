@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 
-const cookieName = 'quizlab_analytics_admin';
+const cookieName = 'quizlab_admin_session';
 const lifetime = 8 * 60 * 60;
 const key = () => process.env.ADMIN_SESSION_SECRET || process.env.MONGODB_URI;
 
@@ -13,11 +13,11 @@ export function setAnalyticsSession(res: VercelResponse, id: string, passwordHas
   if (!key()) return;
   const payload = id + '.' + (Math.floor(Date.now() / 1000) + lifetime);
   res.setHeader('Set-Cookie', cookieName + '=' + payload + '.' + signature(payload, passwordHash) +
-    '; Path=/api/admin; HttpOnly; SameSite=Strict; Secure; Max-Age=' + lifetime);
+    '; Path=/api; HttpOnly; SameSite=Strict; Secure; Max-Age=' + lifetime);
 }
 
 export function clearAnalyticsSession(res: VercelResponse) {
-  res.setHeader('Set-Cookie', cookieName + '=; Path=/api/admin; HttpOnly; SameSite=Strict; Secure; Max-Age=0');
+  res.setHeader('Set-Cookie', cookieName + '=; Path=/api; HttpOnly; SameSite=Strict; Secure; Max-Age=0');
 }
 
 export function readAnalyticsSession(req: VercelRequest) {

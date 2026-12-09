@@ -1,8 +1,5 @@
 import { LearnerIdentity, StudentProgress } from '../types';
 
-const ADMIN_STORAGE_KEY = 'mongo_quiz_admin_creds_v2';
-const DEFAULT_ADMIN_PASSWORD = 'AdminEMTV';
-const RECOVERY_PHRASE = '09018537763';
 const INTEGRITY_SALT = 'EMTV_INTEGRITY_SALT_9901_SECURE';
 
 /**
@@ -137,55 +134,4 @@ export function getOrCreateLearnerIdentity(): LearnerIdentity {
   } catch {}
 
   return identity;
-}
-
-/**
- * Admin Security Management
- * Default Password: "AdminEMTV"
- * Recovery Phrase: "09018537763"
- */
-interface AdminCreds {
-  passwordHash: string;
-}
-
-function getAdminCreds(): AdminCreds {
-  try {
-    const raw = localStorage.getItem(ADMIN_STORAGE_KEY);
-    if (raw) return JSON.parse(raw);
-  } catch {}
-
-  return {
-    passwordHash: sha256Sync(DEFAULT_ADMIN_PASSWORD)
-  };
-}
-
-export function verifyAdminPassword(candidate: string): boolean {
-  const creds = getAdminCreds();
-  return sha256Sync(candidate.trim()) === creds.passwordHash;
-}
-
-export function changeAdminPassword(recoveryPhraseInput: string, newPassword: string): { success: boolean; message: string } {
-  if (recoveryPhraseInput.trim() !== RECOVERY_PHRASE) {
-    return {
-      success: false,
-      message: 'Invalid recovery phrase. Password modification rejected.'
-    };
-  }
-
-  if (!newPassword || newPassword.trim().length < 6) {
-    return {
-      success: false,
-      message: 'New password must be at least 6 characters long.'
-    };
-  }
-
-  const updated: AdminCreds = {
-    passwordHash: sha256Sync(newPassword.trim())
-  };
-
-  localStorage.setItem(ADMIN_STORAGE_KEY, JSON.stringify(updated));
-  return {
-    success: true,
-    message: 'Admin password successfully updated!'
-  };
 }

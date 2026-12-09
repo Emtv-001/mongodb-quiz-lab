@@ -37,7 +37,7 @@ for (const difficulty of ['All', 'Easy', 'Medium', 'Hard', 'Expert']) {
     assert.equal(session.isAiGeneratingInBackground, true);
     const batch = await engine.replenishAiQuestionsBatch(options, session.questions, 3);
     assert.equal(batch.length, 3);
-    assert.equal(saved.length, 6);
+    assert.equal(saved.length, 0); // Generated data is persisted by the API, not by the browser.
     for (const request of requests) assert.equal(request.difficulty, difficulty === 'All' ? 'Medium' : difficulty);
     for (const question of [...session.questions, ...batch]) {
       assert.ok(question.id.startsWith('ai_'));

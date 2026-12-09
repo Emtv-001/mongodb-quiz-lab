@@ -5,7 +5,7 @@ import connectToDatabase from '../_utils/db.js';
 import Learner from '../_models/Learner.js';
 import Admin from '../_models/Admin.js';
 import PasswordReset from '../_models/PasswordReset.js';
-import sendEmail from '../send-email.js';
+import { deliverEmail } from '../send-email.js';
 import { publicError } from '../_utils/errors.js';
 
 const normalize = (value: string) => value.replace(/[\s-]/g, '').toUpperCase();
@@ -57,10 +57,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         status() { return this; },
         json(data: { success?: boolean }) { delivered = data.success === true; return this; }
       };
-      await sendEmail({ method: 'POST', body: {
+      await deliverEmail({
         to: account.email, subject: 'MongoDB Quiz Lab password reset',
         text: 'Your password reset code is ' + code + '. It expires in 5 minutes. If you did not request this, ignore this email.'
-      } } as VercelRequest, mailResponse as unknown as VercelResponse);
+      }, mailResponse as unknown as VercelResponse);
       if (!delivered) {
         await PasswordReset.deleteOne({ _id: target, codeHash: challenge.codeHash });
         return res.status(503).json({ success: false, message: 'We could not send the reset email. Please try again shortly or use your recovery phrase.' });
@@ -69,7 +69,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
     if (typeof body.newPasswordHash !== 'string' || !/^[a-f0-9]{64}$/i.test(body.newPasswordHash)) return res.status(400).json({ success: false, message: 'Enter a valid new password.' });
     const phrase = typeof body.recoveryPhrase === 'string' ? normalize(body.recoveryPhrase) : '';
-    const phraseValid = phrase && account.recoveryPhrase && phrase === normalize(account.recoveryPhrase);
+    const phraseValid = phrase && !(role === "admin" && /^\d+$/.test(phrase)) && account.recoveryPhrase && phrase === normalize(account.recoveryPhrase);
     let challenge: any;
     if (!phraseValid) {
       if (typeof body.otpCode !== 'string' || !/^\d{6}$/.test(body.otpCode)) return invalidProof(res);

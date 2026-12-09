@@ -15,6 +15,7 @@ test('bank grows beyond 189, deduplicates by id, and preserves concurrent additi
   const rows = new Map(Array.from({ length: 189 }, (_, i) => ['q' + i, { id: 'q' + i }]));
   const handler = load('../api/questions.ts', {
     './_utils/db.js': { default: async () => {} },
+    './_utils/adminAccess.js': { requireAdmin: async () => ({ username: 'test-admin' }) },
     './_models/CustomQuestion.js': { default: {
       find: async () => [...rows.values()],
       bulkWrite: async operations => { for (const { updateOne: op } of operations) rows.set(op.filter.id, op.update.$set); }

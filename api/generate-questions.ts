@@ -1,15 +1,24 @@
 import { publicError } from './_utils/errors.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
+import { createHash } from 'node:crypto';
+import connectToDatabase from './_utils/db.js';
+import CustomQuestion from './_models/CustomQuestion.js';
+import SiteConfig from './_models/SiteConfig.js';
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') return res.status(405).json({ message: 'Method not allowed' });
   
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    return res.status(503).json({ success: false, message: 'Question generation is temporarily unavailable. Please try again later.' });
+  if (req.headers['sec-fetch-site'] === 'cross-site') return res.status(403).json({ success: false, message: 'Request denied.' });
+  const { topic, level, difficulty, count = 3, datasetName, existingQuestionsToAvoid } = req.body ?? {};
+  const shortText = (value: unknown, max: number) => value === undefined || (typeof value === 'string' && value.length <= max);
+  if (!Number.isInteger(count) || count < 1 || count > 20 ||
+      (level !== undefined && (!Number.isInteger(level) || level < 1 || level > 9)) ||
+      !shortText(topic, 120) || !shortText(datasetName, 120) ||
+      (difficulty !== undefined && !['Easy', 'Medium', 'Hard', 'Expert'].includes(difficulty)) ||
+      (existingQuestionsToAvoid !== undefined && (!Array.isArray(existingQuestionsToAvoid) ||
+        existingQuestionsToAvoid.length > 100 || existingQuestionsToAvoid.some(value => !shortText(value, 300))))) {
+    return res.status(400).json({ success: false, message: 'Invalid question generation settings.' });
   }
-  
-  const { topic, level, difficulty, count = 3, datasetName, existingQuestionsToAvoid } = req.body;
 
   let avoidInstruction = '';
   if (existingQuestionsToAvoid && existingQuestionsToAvoid.length > 0) {
@@ -44,6 +53,12 @@ Return ONLY a raw JSON array — no markdown wrappers. Each item:
 {"title":"string","scenario":"Database: [db] | Collection: db.[col] | Field(s): [fields]\\n[1-2 sentence scenario]","codeSnippet":"string or null","databaseName":"string","datasetName":"string","fieldNames":["string"],"type":"write-command|multiple-choice","expectedCommand":"string (write-command only)","acceptableAlternatives":["string"],"options":["string","string","string","string"],"correctOptionIndex":0,"explanation":"1-2 sentences","misconception":"1 sentence","conceptFocus":"string","points":10}`;
 
   try {
+    let apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      await connectToDatabase();
+      apiKey = (await SiteConfig.findOne().select('geminiApiKey').lean())?.geminiApiKey;
+    }
+    if (!apiKey) return res.status(503).json({ success: false, message: 'Question generation is temporarily unavailable. Please try again later.' });
     // gemini-3.8-flash-lite: ultra-fast, no thinking overhead, ideal for structured JSON
     const models = ['gemini-3.8-flash-lite', 'gemini-3.8-flash', 'gemini-3-flash-preview'];
     let lastError: any = null;
@@ -70,8 +85,7 @@ Return ONLY a raw JSON array — no markdown wrappers. Each item:
           text = data.candidates?.[0]?.content?.parts?.[0]?.text;
           if (text) break;
         } else {
-          const errText = await response.text().catch(() => '');
-          lastError = new Error(`Gemini ${model} Error (${response.status}): ${errText.substring(0, 200)}`);
+          lastError = new Error(`Gemini ${model} returned HTTP ${response.status}`);
         }
       } catch (err: any) {
         // Continue to the next fallback model rather than aborting entirely
@@ -104,7 +118,7 @@ Return ONLY a raw JSON array — no markdown wrappers. Each item:
       return hasDb && hasCol && hasFields && hasValidTitle;
     });
 
-    const formattedQuestions = validQuestions.map((q: any, i: number) => {
+    const formattedQuestions = validQuestions.slice(0, count).map((q: any) => {
       let acceptableAlternatives = Array.isArray(q.acceptableAlternatives) ? q.acceptableAlternatives : [];
       if (q.type === 'write-command' && q.expectedCommand && acceptableAlternatives.length === 0) {
         const cmd = String(q.expectedCommand);
@@ -119,8 +133,16 @@ Return ONLY a raw JSON array — no markdown wrappers. Each item:
       const cleanFields = Array.isArray(q.fieldNames) ? q.fieldNames.map((f: any) => String(f).trim()).filter(Boolean) : [];
 
       return {
-        ...q,
-        id: `ai_${Date.now()}_${i}_${Math.random().toString(36).substring(2, 6)}`,
+        id: 'ai_' + createHash('sha256').update(JSON.stringify([topic, cleanDb, cleanCol, q.title.trim().toLowerCase(), q.scenario])).digest('hex'),
+        title: q.title,
+        scenario: q.scenario,
+        expectedCommand: q.expectedCommand,
+        options: q.options,
+        correctOptionIndex: q.correctOptionIndex,
+        explanation: q.explanation,
+        misconception: q.misconception,
+        conceptFocus: q.conceptFocus,
+        points: Number.isFinite(q.points) && q.points > 0 ? q.points : 10,
         topic: topic || 'AI Generated',
         level: level || 3,
         difficulty: difficulty || 'Medium',
@@ -134,7 +156,19 @@ Return ONLY a raw JSON array — no markdown wrappers. Each item:
       };
     });
 
-    return res.status(200).json({ success: true, questions: formattedQuestions });
+    if (formattedQuestions.length) {
+      await connectToDatabase();
+      const unique = [...new Map(formattedQuestions.map(question => [question.id, question])).values()];
+      try {
+        await CustomQuestion.bulkWrite(unique.map(question => ({
+          updateOne: { filter: { id: question.id }, update: { $setOnInsert: question }, upsert: true }
+        })), { ordered: false });
+      } catch (error) {
+        if ((error as { code?: number }).code !== 11000) throw error;
+      }
+      return res.status(200).json({ success: true, questions: unique });
+    }
+    return res.status(200).json({ success: true, questions: [] });
   } catch (error: any) {
 
     return publicError(res, error);

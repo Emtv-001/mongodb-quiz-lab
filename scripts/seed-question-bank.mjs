@@ -21,10 +21,12 @@ const coverage = topics.flatMap(topic => difficulties.map(difficulty => ({
 if (coverage.length !== 80 || coverage.some(row => row.prepared < 10)) throw new Error('Incomplete topic/difficulty coverage.');
 console.log('Validated 800 questions across all 80 topic/difficulty combinations; no credential-bearing URIs.');
 if (!process.argv.includes('--write')) process.exit(0);
+const adminSession = process.env.QUIZLAB_ADMIN_SESSION;
+if (!adminSession) throw new Error('An authenticated instructor session is required to import questions.');
 async function request(path, body) {
   const response = await fetch(base + path, {
     method: body ? 'POST' : 'GET', cache: 'no-store', signal: AbortSignal.timeout(120000),
-    headers: body ? { 'Content-Type': 'application/json' } : {},
+    headers: body ? { 'Content-Type': 'application/json', Cookie: 'quizlab_admin_session=' + adminSession } : {},
     body: body ? JSON.stringify(body) : undefined
   });
   if (!response.ok) throw new Error('Database API returned HTTP ' + response.status);

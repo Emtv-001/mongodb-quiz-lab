@@ -17,7 +17,6 @@ import { ALL_DATASETS } from '../data/seedData';
 import { loadProgress } from './storage';
 import { sendAdminInvitationEmail } from './emailService';
 
-export const MASTER_RECOVERY_PHRASE = '09018537763';
 export const MASTER_ADMIN_EMAIL = 'admin@emtvtech.com';
 export const MASTER_ADMIN_PHONE = '09018537763';
 export const ROOT_SECURITY_EMAIL = 'uzooejims@gmail.com';
@@ -148,7 +147,6 @@ export function getAdminUsers(): AdminUser[] {
       displayName: 'Chief Administrator (EMTV)',
       email: MASTER_ADMIN_EMAIL,
       phone: MASTER_ADMIN_PHONE,
-      recoveryPhrase: MASTER_RECOVERY_PHRASE,
       role: 'super-admin',
       permissions: FULL_PERMISSIONS,
       passwordHash: sha256Sync('AdminEMTV'),
@@ -163,7 +161,6 @@ export function getAdminUsers(): AdminUser[] {
     let updated = false;
     if (!users[masterIndex].email) { users[masterIndex].email = MASTER_ADMIN_EMAIL; updated = true; }
     if (!users[masterIndex].phone) { users[masterIndex].phone = MASTER_ADMIN_PHONE; updated = true; }
-    if (!users[masterIndex].recoveryPhrase) { users[masterIndex].recoveryPhrase = MASTER_RECOVERY_PHRASE; updated = true; }
     if (updated) saveAdminUsers(users);
   }
 
@@ -278,7 +275,6 @@ export async function authenticateAdminUser(usernameOrEmail: string, passwordCan
   try {
     const clean = usernameOrEmail.trim().toLowerCase();
     const proof = await passwordLoginPayload(passwordCandidate);
-    const passHash = proof.passwordHash;
 
     // 1. Try Cloud Authentication via MongoDB Atlas
     const res = await fetch('/api/admin/auth/login', {
@@ -297,7 +293,7 @@ export async function authenticateAdminUser(usernameOrEmail: string, passwordCan
       if (existingIdx === -1) {
         users.push(user);
       } else {
-        users[existingIdx] = { ...users[existingIdx], ...user, passwordHash: passHash };
+        users[existingIdx] = { ...users[existingIdx], ...user, passwordHash: undefined, recoveryPhrase: undefined };
       }
       saveAdminUsers(users);
       
@@ -338,7 +334,6 @@ export function generateRecoveryPhrase(): string {
 }
 
 export async function createAdminInvitationCode(
-  recoveryPhraseInput: string,
   role: AdminUser['role'],
   permissions: AdminPermissions,
   creatorUsername: string = 'admin'
@@ -350,58 +345,20 @@ export async function createAdminInvitationCode(
     return { success: false, message: "The Super Admin role is reserved for the Master account and cannot be assigned." };
   }
 
-  const cleanPhrase = recoveryPhraseInput.trim().replace(/[\s\-]/g, '');
-  const cleanMaster = MASTER_RECOVERY_PHRASE.replace(/[\s\-]/g, '');
-
-  if (cleanPhrase !== cleanMaster) {
-    return {
-      success: false,
-      message: "Security Authorization Failed: Invalid master recovery phrase. Enter the master recovery phrase (09018537763) to authorize role dispatch."
-    };
-  }
-
-  const codeNumber = Math.floor(10000 + Math.random() * 90000);
-  const inviteCode = `INV-${codeNumber}`;
-  const inviteeRecoveryPhrase = generateRecoveryPhrase();
-
-  const invitation: AdminInvitation = {
-    id: 'invite_' + Date.now(),
-    role,
-    permissions: permissions || getRolePermissions(role),
-    invitationCode: inviteCode,
-    recoveryPhrase: inviteeRecoveryPhrase,
-    status: 'pending',
-    expiresAt: Date.now() + (7 * 24 * 60 * 60 * 1000), // 7 days
-    createdAt: new Date().toISOString(),
-    createdBy: creatorUsername
-  };
-
   try {
     const res = await fetch('/api/admin/invites', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(invitation)
+      body: JSON.stringify({ role, permissions: permissions || getRolePermissions(role) })
     });
     const data = await res.json();
-    if (!data.success) {
-      return { success: false, message: data.message || "Failed to create invitation" };
-    }
-  } catch (err: any) {
-    return { success: false, message: "Network error: " + err.message };
+    if (!res.ok || !data.success || !data.invite) return { success: false, message: data.message || "Failed to create invitation." };
+    const invitation = { ...data.invite, id: data.invite._id || data.invite.id };
+    void addAuditLog(creatorUsername, "Generate Admin Invite Code", "security", "Created an instructor invitation.");
+    return { success: true, message: "Invitation created.", invitation };
+  } catch {
+    return { success: false, message: "Unable to create an invitation. Please try again." };
   }
-
-  addAuditLog(
-    creatorUsername,
-    'Generate Admin Invite Code',
-    'security',
-    `Generated ${role} invitation code (Code: ${inviteCode})`
-  );
-
-  return {
-    success: true,
-    message: `Invitation code successfully generated!`,
-    invitation
-  };
 }
 
 export async function acceptAdminInvitation(
@@ -424,7 +381,6 @@ export async function acceptAdminInvitation(
     if (!res.ok || !data.success || !data.user) return { success: false, message: data.message || 'Invitation could not be accepted.' };
     const user: AdminUser = { ...data.user, id: data.user._id || data.user.id };
     window.dispatchEvent(new CustomEvent('admin_invitations_updated'));
-    void addAuditLog(user.username, 'Accept Admin Invitation', 'security', 'Completed registration via invitation ' + cleanCode);
     return {
       success: true, message: 'Your administrator account is now active.',
       user, recoveryPhrase: user.recoveryPhrase, assignedRole: user.role
@@ -606,14 +562,6 @@ export async function getSiteCustomization(): Promise<SiteCustomization> {
         enabledTabs: { ...DEFAULT_SITE_CONFIG.enabledTabs, ...(parsed.enabledTabs || {}) },
         customTabLabels: { ...DEFAULT_SITE_CONFIG.customTabLabels, ...(parsed.customTabLabels || {}) }
       };
-      if (parsed.emailConfig && typeof parsed.emailConfig === 'object' && Object.keys(parsed.emailConfig).length > 0) {
-        try {
-          const localEmailRaw = localStorage.getItem('mongo_quiz_email_config_v2');
-          if (!localEmailRaw) {
-            localStorage.setItem('mongo_quiz_email_config_v2', JSON.stringify(parsed.emailConfig));
-          }
-        } catch {}
-      }
       try {
         localStorage.setItem('mongo_quiz_site_config_cache', JSON.stringify(full));
       } catch {}
@@ -629,33 +577,23 @@ export async function getSiteCustomization(): Promise<SiteCustomization> {
 
 export async function saveSiteCustomization(config: SiteCustomization, executorUsername: string = 'admin'): Promise<void> {
   try {
-    try {
-      localStorage.setItem('mongo_quiz_site_config_cache', JSON.stringify(config));
-    } catch {}
-
-    let currentEmailConfig: any = undefined;
-    try {
-      const emailRaw = localStorage.getItem('mongo_quiz_email_config_v2');
-      if (emailRaw) currentEmailConfig = JSON.parse(emailRaw);
-    } catch {}
-
-    const payload = {
-      ...config,
-      ...(currentEmailConfig ? { emailConfig: currentEmailConfig } : {})
-    };
-
     const res = await fetch('/api/config', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
+      body: JSON.stringify(config)
     });
     if (res.ok) {
-      window.dispatchEvent(new CustomEvent('site_branding_updated', { detail: config }));
-      window.dispatchEvent(new CustomEvent('site_config_updated', { detail: config }));
+      const data = await res.json();
+      localStorage.setItem('mongo_quiz_site_config_cache', JSON.stringify(data.config));
+      window.dispatchEvent(new CustomEvent('site_branding_updated', { detail: data.config }));
+      window.dispatchEvent(new CustomEvent('site_config_updated', { detail: data.config }));
       addAuditLog(executorUsername, 'Update Site Branding', 'branding', `Updated site title to "${config.siteName}", color: ${config.accentColor}`);
+    } else {
+      const data = await res.json().catch(() => null);
+      throw new Error(safeUserMessage(data?.message, 'Could not save site settings.'));
     }
   } catch (err) {
-    console.error("Failed to save site customization", err);
+    throw err;
   }
 }
 

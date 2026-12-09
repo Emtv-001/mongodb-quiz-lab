@@ -7,10 +7,9 @@ import {
   StudentProgress,
   LearnerTier
 } from '../types';
-import { generateRecoveryPhrase, recordDeletionStatement, addAuditLog } from './adminService';
+import { recordDeletionStatement, addAuditLog } from './adminService';
 import { hashPassword, passwordLoginPayload, passwordVersion } from './passwordHash';
 import { loadProgress, fetchDatabaseProgress, persistDatabaseProgress, initializeNewLearnerProgress } from './storage';
-import { sendOtpRegistrationEmail } from './emailService';
 
 const LEARNER_ACCOUNTS_DIR_KEY = 'mongo_quiz_learner_accounts_directory_v2';
 const ACTIVE_LEARNER_SESSION_KEY = 'mongo_quiz_active_learner_session_v2';
@@ -123,39 +122,29 @@ export async function requestLearnerRegistrationOtp(
     }
   } catch {}
 
-  const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
-  const recoveryPhrase = generateRecoveryPhrase();
-  const expiresAt = Date.now() + (5 * 60 * 1000); // 5 minutes
-
-  const session: LearnerOtpSession = {
-    email: cleanEmail,
-    username: cleanUsername,
-    displayName: displayName.trim() || cleanUsername,
-    passwordPlain: passwordPlain.trim(),
-    otpCode,
-    recoveryPhrase,
-    expiresAt,
-    requestedAt: Date.now(),
-    referralCode: referralCode?.trim()?.toUpperCase() || undefined
-  };
-
   try {
+    const response = await fetch('/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'request', email: cleanEmail })
+    });
+    const data = await response.json();
+    if (!response.ok || !data.success) return { success: false, message: data.message || 'Could not send a verification code.' };
+
+    const session: LearnerOtpSession = {
+      email: cleanEmail,
+      username: cleanUsername,
+      displayName: displayName.trim() || cleanUsername,
+      passwordHash: await hashPassword(passwordPlain),
+      expiresAt: Date.now() + 300000,
+      requestedAt: Date.now(),
+      referralCode: referralCode?.trim().toUpperCase() || undefined
+    };
     sessionStorage.setItem(LEARNER_OTP_SESSION_KEY, JSON.stringify(session));
-  } catch {}
-
-  // Dispatch real email instantly
-  const emailResult = await sendOtpRegistrationEmail(cleanEmail, session.displayName, otpCode, recoveryPhrase);
-  
-  if (!emailResult.success) {
-    return { success: false, message: `Email Dispatch Failed: ${emailResult.message}` };
+    return { success: true, message: data.message };
+  } catch {
+    return { success: false, message: 'Could not send a verification code. Please try again.' };
   }
-
-  return {
-    success: true,
-    message: `Verification code has been dispatched to ${cleanEmail}!`,
-    recoveryPhrase,
-    otpCode
-  };
 }
 
 /**
@@ -177,13 +166,8 @@ export async function verifyLearnerRegistrationOtp(
     }
 
     const inputCode = (otpCodeInput || '').trim();
-    const masterPhraseClean = '09018537763';
-
-    // Recovery phrase is ONLY for password reset, not for registration verification
-    const isMatch = (session.otpCode === inputCode) || (inputCode === masterPhraseClean);
-
-    if (!isMatch) {
-      return { success: false, message: "Incorrect 6-digit verification code. Please enter the OTP sent to your email." };
+    if (!/^\d{6}$/.test(inputCode) || !session.passwordHash) {
+      return { success: false, message: 'Enter the six-digit code from your email or request a new code.' };
     }
 
     // Call MongoDB Atlas Backend
@@ -194,9 +178,9 @@ export async function verifyLearnerRegistrationOtp(
         email: session.email,
         username: session.username,
         displayName: session.displayName,
-        passwordHash: await hashPassword(session.passwordPlain),
+        passwordHash: session.passwordHash,
         passwordVersion,
-        recoveryPhrase: session.recoveryPhrase,
+        otpCode: inputCode,
         referralCode: session.referralCode
       })
     });

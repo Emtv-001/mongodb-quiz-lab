@@ -62,8 +62,8 @@ function fixture(sharedEmail = false) {
       }
     } },
     '../_models/PasswordReset.js': { default: resetModel },
-    '../send-email.js': { default: async (req, res) => {
-      sentCode = req.body.text.match(/\b\d{6}\b/)[0];
+    '../send-email.js': { deliverEmail: async (body, res) => {
+      sentCode = body.text.match(/\b\d{6}\b/)[0];
       res.status(200).json({ success: mailWorks });
     } },
     mongoose: { default: { startSession: async () => ({
@@ -162,14 +162,13 @@ test('admin aliases accept the current password and do not accept an old cached 
 });
 test('heartbeat responses exclude password hashes and recovery phrases', async () => {
   const account = { _id: 'id', passwordHash: 'private-hash', recoveryPhrase: 'private-phrase', verified: true, status: 'active' };
-  const model = { findById() { return { select(projection) {
-    assert.equal(projection, '-passwordHash -recoveryPhrase');
-    const { passwordHash, recoveryPhrase, ...safe } = account;
-    return safe;
-  } }; } };
+  const model = { findById: async () => account };
+  const session = () => ({ id: 'id', authenticates: value => value === account.passwordHash });
   const handler = load('../api/auth/_verify.ts', {
     '../_utils/db.js': { default: async () => {} }, '../_utils/errors.js': errorHelper,
-    '../_models/Admin.js': { default: model }, '../_models/Learner.js': { default: model }
+    '../_models/Admin.js': { default: model }, '../_models/Learner.js': { default: model },
+    '../_utils/analyticsSession.js': { readAnalyticsSession: session },
+    '../_utils/learnerSession.js': { readLearnerSession: session }
   }).default;
   for (const role of ['admin', 'learner']) {
     const res = response();

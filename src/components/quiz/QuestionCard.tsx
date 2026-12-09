@@ -209,7 +209,7 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
 
         {question.scenario && question.type !== 'predict-output' && question.type !== 'scenario' && (
           <p className="text-sm text-slate-300 leading-relaxed bg-slate-950/60 p-3.5 rounded-xl border border-slate-800/80">
-            {typeof question.scenario === 'string' ? question.scenario : JSON.stringify(question.scenario)}
+            {typeof question.scenario === 'string' ? question.scenario.replace(/^Database:[^\n]*\|\s*Collection:[^\n]*\|\s*Field\(s\):[^\n]*\n\s*/i, '') : JSON.stringify(question.scenario)}
           </p>
         )}
       </div>

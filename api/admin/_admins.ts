@@ -1,11 +1,11 @@
 import { publicError } from '../_utils/errors.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import connectToDatabase from '../_utils/db.js';
+import { requireAdmin } from '../_utils/adminAccess.js';
 import Admin from '../_models/Admin.js';
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   try {
-    await connectToDatabase();
+    if (!await requireAdmin(req, res, 'super-admin')) return;
     
     if (req.method === 'GET') {
       const admins = await Admin.find({}, '-passwordHash -recoveryPhrase').sort({ createdAt: 1 });

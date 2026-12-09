@@ -1,11 +1,11 @@
 import { publicError } from '../_utils/errors.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import connectToDatabase from '../_utils/db.js';
+import { requireAdmin } from '../_utils/adminAccess.js';
 import Learner from '../_models/Learner.js';
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   try {
-    await connectToDatabase();
+    if (!await requireAdmin(req, res, req.method === 'GET' ? 'canViewLearnerData' : 'super-admin')) return;
     
     if (req.method === 'GET') {
       const usersRaw = await Learner.aggregate([

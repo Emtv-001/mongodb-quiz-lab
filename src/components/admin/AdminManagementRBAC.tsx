@@ -48,7 +48,6 @@ export const AdminManagementRBAC: React.FC<AdminManagementRBACProps> = ({ curren
   // Invite Admin Modal state
   const [showInviteModal, setShowInviteModal] = useState(false);
   const [inviteRole, setInviteRole] = useState<AdminRole>('sub-admin');
-  const [recoveryPhraseInput, setRecoveryPhraseInput] = useState('09018537763');
   const [isSendingInvite, setIsSendingInvite] = useState(false);
   const [lastCreatedInvite, setLastCreatedInvite] = useState<AdminInvitation | null>(null);
   const [modalError, setModalError] = useState<string | null>(null);
@@ -126,11 +125,9 @@ export const AdminManagementRBAC: React.FC<AdminManagementRBACProps> = ({ curren
     setModalError(null);
     setIsSendingInvite(true);
 
-    const phrase = recoveryPhraseInput?.trim() || '09018537763';
 
     try {
       const res = await createAdminInvitationCode(
-        phrase,
         inviteRole,
         getRolePermissions(inviteRole),
         currentAdmin.username
@@ -287,7 +284,7 @@ export const AdminManagementRBAC: React.FC<AdminManagementRBACProps> = ({ curren
             Administrator Governance (RBAC)
           </h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            Generate admin roles with master recovery verification, and manage rights and active privileges.
+            Generate admin roles and manage instructor permissions.
           </p>
         </div>
 

@@ -1,14 +1,19 @@
 import { publicError } from '../_utils/errors.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import connectToDatabase from '../_utils/db.js';
+import { requireAdmin } from '../_utils/adminAccess.js';
 import AdminInvite from '../_models/AdminInvite.js';
 import Admin from '../_models/Admin.js';
 import mongoose from 'mongoose';
+import { randomBytes } from 'node:crypto';
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Cache-Control', 'no-store');
   try {
-    await connectToDatabase();
+    const accepting = req.method === 'POST' && req.body?.action === 'accept';
+    const admin = accepting ? null : await requireAdmin(req, res, 'super-admin');
+    if (accepting) await connectToDatabase();
+    else if (!admin) return;
     
     if (req.method === 'GET') {
       // Repair legacy acceptances whose follow-up invite deletion failed.
@@ -41,10 +46,22 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             }], { session });
             await AdminInvite.updateOne({ _id: invite._id }, { $set: { acceptedBy: user._id } }, { session });
           });
-          return res.status(200).json({ success: true, user });
+          const safeUser = user.toObject ? user.toObject() : { ...user };
+          delete safeUser.passwordHash;
+          return res.status(200).json({ success: true, user: safeUser });
         } finally { await session.endSession(); }
       }
-      const invite = await AdminInvite.create(req.body);
+      const { role, permissions } = req.body ?? {};
+      if (!['sub-admin', 'examiner', 'moderator'].includes(role) || !permissions || typeof permissions !== 'object') {
+        return res.status(400).json({ success: false, message: 'Choose a valid role and permissions.' });
+      }
+      const invite = await AdminInvite.create({
+        role, permissions,
+        invitationCode: 'INV-' + randomBytes(12).toString('hex').toUpperCase(),
+        recoveryPhrase: 'REC-' + randomBytes(12).toString('hex').toUpperCase().match(/.{6}/g)!.join('-'),
+        createdBy: admin.username,
+        expiresAt: Date.now() + 7 * 86400000
+      });
       return res.status(200).json({ success: true, invite });
     }
     

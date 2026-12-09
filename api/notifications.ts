@@ -2,17 +2,18 @@ import { publicError } from './_utils/errors.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import connectToDatabase from './_utils/db.js';
 import Notification from './_models/Notification.js';
+import { requireAdmin } from './_utils/adminAccess.js';
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   try {
-    await connectToDatabase();
+    if (req.method === 'GET' && req.query.audience !== 'admins') await connectToDatabase();
+    else if (!await requireAdmin(req, res, req.method === 'GET' ? undefined : 'super-admin')) return;
     
     if (req.method === 'GET') {
       const { audience } = req.query;
       const filter: any = {};
       
-      if (audience === 'learners') filter.audience = { $in: ['all', 'learners'] };
-      else if (audience === 'admins') filter.audience = { $in: ['all', 'admins'] };
+      filter.audience = { $in: ['all', audience === 'admins' ? 'admins' : 'learners'] };
       
       // Only fetch notifications that haven't expired, or have no expiration
       filter.$or = [{ expiresAt: { $exists: false } }, { expiresAt: { $gt: new Date() } }, { expiresAt: null }];

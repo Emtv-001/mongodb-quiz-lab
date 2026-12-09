@@ -2,29 +2,25 @@ import { publicError } from '../_utils/errors.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import connectToDatabase from '../_utils/db.js';
 import Learner from '../_models/Learner.js';
+import { readLearnerSession } from '../_utils/learnerSession.js';
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   try {
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.headers['sec-fetch-site'] === 'cross-site') return res.status(403).json({ success: false, message: 'Request denied.' });
+    if (req.method !== 'GET' && req.method !== 'POST') return res.status(405).end();
+    const session = readLearnerSession(req);
+    if (!session) return res.status(401).json({ success: false, message: 'Please sign in again.' });
     await connectToDatabase();
+    const learner = await Learner.findById(session.id);
+    const requestedId = req.method === 'GET' ? req.query.learnerId : req.body?.learnerId;
+    if (!learner || learner.verified === false || !session.authenticates(learner.passwordHash) ||
+        (requestedId !== undefined && requestedId !== session.id)) {
+      return res.status(401).json({ success: false, message: 'Please sign in again.' });
+    }
 
     // GET /api/auth/referrals?learnerId=... or ?username=...
     if (req.method === 'GET') {
-      const { learnerId, username } = req.query;
-
-      if (!learnerId && !username) {
-        return res.status(400).json({ success: false, message: 'Missing learnerId or username.' });
-      }
-
-      let learner = null;
-      if (learnerId) {
-        learner = await Learner.findById(learnerId);
-      } else if (username) {
-        learner = await Learner.findOne({ username: String(username).toLowerCase().trim() });
-      }
-
-      if (!learner) {
-        return res.status(404).json({ success: false, message: 'Learner not found.' });
-      }
 
       // Auto-provision referral code if missing for legacy accounts
       if (!learner.referralCode) {
@@ -100,16 +96,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     // POST /api/auth/referrals (Claim a referral code post-registration)
     if (req.method === 'POST') {
-      const { learnerId, referralCode } = req.body;
-
-      if (!learnerId || !referralCode) {
+      const { referralCode } = req.body ?? {};
+      if (typeof referralCode !== 'string' || !referralCode.trim() || referralCode.length > 80) {
         return res.status(400).json({ success: false, message: 'Please provide both learnerId and a valid referral code.' });
       }
 
-      const learner = await Learner.findById(learnerId);
-      if (!learner) {
-        return res.status(404).json({ success: false, message: 'Learner account not found.' });
-      }
 
       if (learner.referredBy) {
         return res.status(400).json({

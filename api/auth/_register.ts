@@ -3,6 +3,7 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import connectToDatabase from '../_utils/db.js';
 import Learner from '../_models/Learner.js';
 import { setLearnerSession } from '../_utils/learnerSession.js';
+import { consumeRegistrationCode, newRecoveryPhrase, requestRegistrationCode } from '../_utils/registrationOtp.js';
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') {
@@ -10,12 +11,23 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   try {
+    if (req.headers?.['sec-fetch-site'] === 'cross-site') return res.status(403).json({ success: false, message: 'Request denied.' });
+    const { action, email, username, displayName, passwordHash, otpCode, referralCode: inputRefCode } = req.body ?? {};
+    const cleanEmail = typeof email === 'string' ? email.toLowerCase().trim() : '';
+    if (cleanEmail.length > 254 || !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(cleanEmail)) {
+      return res.status(400).json({ success: false, message: 'Enter a valid email address.' });
+    }
     await connectToDatabase();
-    
-    const { email, username, displayName, passwordHash, recoveryPhrase, referralCode: inputRefCode } = req.body;
-
-    const cleanEmail = email.toLowerCase().trim();
-    const cleanUsername = username.toLowerCase().trim();
+    if (action === 'request') return await requestRegistrationCode(cleanEmail, res);
+    const cleanUsername = typeof username === 'string' ? username.toLowerCase().trim() : '';
+    if (!/^[a-z0-9_]{3,40}$/.test(cleanUsername) || typeof passwordHash !== 'string' || !/^[a-f0-9]{64}$/.test(passwordHash) ||
+        req.body.passwordVersion !== 'sha256-v2' || (displayName !== undefined && (typeof displayName !== 'string' || displayName.length > 100))) {
+      return res.status(400).json({ success: false, message: 'Invalid registration details.' });
+    }
+    if (!await consumeRegistrationCode(cleanEmail, otpCode)) {
+      return res.status(400).json({ success: false, message: 'The verification code is invalid or expired. Request a new code if needed.' });
+    }
+    const recoveryPhrase = newRecoveryPhrase();
 
     const existingUser = await Learner.findOne({ 
       $or: [{ email: cleanEmail }, { username: cleanUsername }] 
@@ -96,7 +108,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     setLearnerSession(res, String(newUser._id), newUser.passwordHash);
     return res.status(200).json({
       success: true,
-      user: newUser,
+      user: { ...(newUser.toObject ? newUser.toObject() : newUser), passwordHash: undefined },
       referralApplied: Boolean(referredByUsername),
       referredBy: referredByUsername,
       bonusCoins: bonusCoinsForNewUser,

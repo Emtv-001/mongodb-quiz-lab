@@ -1,6 +1,7 @@
 import { publicError } from '../_utils/errors.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import connectToDatabase from '../_utils/db.js';
+import { requireAdmin } from '../_utils/adminAccess.js';
 import DatabaseCollection from '../_models/DatabaseCollection.js';
 import { DEFAULT_DATABASE_COLLECTIONS } from '../_utils/defaultDatabases.js';
 
@@ -11,7 +12,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Expires', '0');
 
   try {
-    await connectToDatabase();
+    if (req.method === 'GET') await connectToDatabase();
+    else if (!await requireAdmin(req, res, 'canManageDatabases')) return;
 
     if (req.method === 'GET') {
       let collections = await DatabaseCollection.find().sort({ createdAt: 1 }).lean();

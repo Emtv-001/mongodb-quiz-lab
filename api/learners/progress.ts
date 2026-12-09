@@ -18,7 +18,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (!session || session.id !== ownerId) return res.status(401).json({ success: false, code: 'SIGN_IN_REQUIRED', message: 'Please sign in again to load your saved progress.' });
     await connectToDatabase();
     const owner = await Learner.findById(session.id);
-    if (!owner || !session.authenticates(owner.passwordHash)) return res.status(401).json({ success: false, code: 'SIGN_IN_REQUIRED', message: 'Please sign in again to load your saved progress.' });
+    if (!owner || owner.verified === false || !session.authenticates(owner.passwordHash)) return res.status(401).json({ success: false, code: 'SIGN_IN_REQUIRED', message: 'Please sign in again to load your saved progress.' });
     
     if (req.method === 'GET') {
       const { learnerId } = req.query;

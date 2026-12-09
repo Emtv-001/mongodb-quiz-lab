@@ -2,11 +2,13 @@ import { publicError } from './_utils/errors.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import connectToDatabase from './_utils/db.js';
 import CustomQuestion from './_models/CustomQuestion.js';
+import { requireAdmin } from './_utils/adminAccess.js';
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Cache-Control', 'no-store');
   try {
-    await connectToDatabase();
+    if (req.method === 'GET') await connectToDatabase();
+    else if (!await requireAdmin(req, res, 'canManageQuestions')) return;
     if (req.method === 'GET') {
       const questions = await CustomQuestion.find();
       return res.status(200).json({ success: true, questions });
