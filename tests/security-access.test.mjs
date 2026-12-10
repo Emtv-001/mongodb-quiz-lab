@@ -17,7 +17,148 @@ function load(file, dependencies) {
 
 const response = () => ({
   setHeader() {}, status(code) { this.code = code; return this; },
-  json(body) { this.body = body; return this; }
+  json(body) { this.body = body; return this; }, end() { return this; }
+});
+
+const serverErrors = { publicError(_res, error) { throw error; } };
+
+test('registration rejects reserved addresses and Gmail families before requesting an email code', async () => {
+  const handle = load('api/_utils/registrationEmail.ts', {
+    '../_models/Admin.js': { default: { exists: async ({ email }) => email.test('Lead@Example.test') } },
+    '../_models/Learner.js': { default: { exists: async ({ $or }) => $or[1].email.test('UsoO234@gmail.com') } }
+  });
+  let sent = 0;
+  const signup = load('api/auth/_register.ts', {
+    '../_utils/errors.js': serverErrors, '../_utils/db.js': { default: async () => {} },
+    '../_models/Learner.js': { default: {} }, '../_utils/learnerSession.js': {},
+    '../_utils/registrationEmail.js': handle,
+    '../_utils/registrationOtp.js': { requestRegistrationCode: async (_email, res) => { sent++; return res.status(200).json({ success: true }); } }
+  }).default;
+  for (const email of ['ADMIN@EMTVTECH.COM', 'lead@example.test', 'UsOo435@gmail.com', 'u.soo234+extra@googlemail.com']) {
+    const res = response();
+    await signup({ method: 'POST', body: { action: 'request', email } }, res);
+    assert.equal(res.code, 409, email);
+  }
+  assert.equal(handle.registrationEmailIdentity('usoo234@gmail.com').key, handle.registrationEmailIdentity('usoo435@gmail.com').key);
+  assert.equal(sent, 0);
+  const res = response();
+  await signup({ method: 'POST', body: { action: 'request', email: 'different435@gmail.com' } }, res);
+  assert.equal(res.code, 200);
+  assert.equal(sent, 1);
+});
+
+test('only the super admin can promote a learner and persisted changes replace role permissions', async () => {
+  const _id = '0123456789abcdef01234567';
+  const learner = { _id: '1123456789abcdef01234567', email: 'learner@example.test', username: 'learner', displayName: 'Learner', verified: true };
+  let allowed = false;
+  let instructor;
+  const chain = value => ({ collation: async () => value });
+  const roles = load('api/_utils/adminRoles.ts', {});
+  const handler = load('api/admin/_admins.ts', {
+    '../_utils/errors.js': serverErrors,
+    '../_utils/adminRoles.js': roles,
+    '../_utils/adminAccess.js': {
+      isSuperAdmin: role => role === 'super-admin',
+      async requireAdmin(_req, res, permission) {
+        assert.equal(permission, 'super-admin');
+        if (!allowed) { res.status(403); return null; }
+        return { username: 'owner', role: 'super-admin' };
+      }
+    },
+    '../_models/Learner.js': { default: { findOne: () => chain(learner) } },
+    '../_models/Admin.js': { default: {
+      findOne: () => chain(instructor),
+      findById: async () => instructor,
+      create: async data => (instructor = { ...data, _id }),
+      findOneAndUpdate: async (filter, update) => {
+        assert.equal(filter._id, _id);
+        Object.assign(instructor, update.$set);
+        return instructor;
+      }
+    } }
+  }).default;
+  const send = async (method, body) => {
+    const res = response();
+    await handler({ method, body }, res);
+    return res;
+  };
+  const request = { identifier: learner.email, role: 'sub-admin' };
+  assert.equal((await send('POST', request)).code, 403);
+  allowed = true;
+  const promoted = await send('POST', request);
+  assert.equal(promoted.code, 201);
+  assert.equal(instructor.learnerId, learner._id);
+  assert.equal(instructor.passwordHash, undefined);
+  assert.equal(promoted.body.admin.permissions.canManageDatabases, true);
+  const updated = await send('PUT', { id: _id, role: 'moderator', permissions: { canManageSubAdmins: true } });
+  assert.equal(updated.code, 200);
+  assert.equal(updated.body.admin.role, 'moderator');
+  assert.equal(instructor.permissions.canManageDatabases, false);
+  assert.equal(instructor.permissions.canManageSubAdmins, false);
+  assert.equal((await send('PUT', { id: _id, role: 'super-admin' })).code, 400);
+  instructor.role = 'super-admin';
+  assert.equal((await send('PUT', { id: _id, role: 'examiner' })).code, 403);
+});
+
+test('admin popup dismissals persist on the account and skip legacy alerts across browsers', async () => {
+  const account = { _id: '0123456789abcdef01234567' };
+  const notices = [{ _id: 'a'.repeat(24), createdAt: new Date(0) }];
+  const handler = load('api/notifications.ts', {
+    './_utils/errors.js': serverErrors, './_utils/db.js': { default: async () => {} },
+    './_utils/adminAccess.js': { requireAdmin: async () => account },
+    './_models/Feedback.js': {}, './_models/Statement.js': {},
+    './_models/Admin.js': { default: {
+      async updateOne(_filter, { $set, $addToSet }) {
+        if ($set && !account.notificationsStartedAt) Object.assign(account, $set);
+        if ($addToSet) account.dismissedNotificationIds = [...new Set([...(account.dismissedNotificationIds ?? []), $addToSet.dismissedNotificationIds])];
+      },
+      findById: () => ({ select: () => ({ lean: async () => ({ ...account }) }) })
+    } },
+    './_models/Notification.js': { default: {
+      find: filter => ({ sort: () => ({ limit: async () => notices.filter(notice => notice.createdAt >= filter.createdAt.$gte && !filter._id.$nin.includes(notice._id)) }) }),
+      exists: async filter => notices.find(notice => notice._id === filter._id)
+    } }
+  }).default;
+  const get = async () => {
+    const res = response();
+    await handler({ method: 'GET', query: { audience: 'admins' } }, res);
+    return res.body.notifications;
+  };
+  assert.deepEqual(await get(), []);
+  const fresh = { _id: 'b'.repeat(24), createdAt: new Date(Date.now() + 1000) };
+  notices.push(fresh);
+  assert.deepEqual(await get(), [fresh]);
+  const res = response();
+  await handler({ method: 'PATCH', query: {}, body: { id: fresh._id } }, res);
+  assert.equal(res.code, 204);
+  assert.deepEqual(await get(), []);
+});
+
+test('production cleanup touches only the retired invitation collection and runs once', async () => {
+  const { retireAdminInvitations } = load('api/_utils/retireAdminInvitations.ts', {});
+  const original = process.env.VERCEL_ENV;
+  const drops = [];
+  let completed = false;
+  const db = {
+    collection(name) {
+      assert.equal(name, 'schema_migrations');
+      return { findOne: async () => completed ? {} : null, updateOne: async () => { completed = true; } };
+    },
+    async dropCollection(name) { drops.push(name); }
+  };
+  try {
+    process.env.VERCEL_ENV = 'preview';
+    await retireAdminInvitations({ name: 'MongoDB_QuizLab', db });
+    process.env.VERCEL_ENV = 'production';
+    await retireAdminInvitations({ name: 'untargeted', db });
+    assert.deepEqual(drops, []);
+    await retireAdminInvitations({ name: 'MongoDB_QuizLab', db });
+    await retireAdminInvitations({ name: 'MongoDB_QuizLab', db });
+    assert.deepEqual(drops, ['admininvites']);
+  } finally {
+    if (original === undefined) delete process.env.VERCEL_ENV;
+    else process.env.VERCEL_ENV = original;
+  }
 });
 
 test('admin authorization requires an active signed session and the right role', async () => {
@@ -29,6 +170,7 @@ test('admin authorization requires an active signed session and the right role',
   const { requireAdmin } = load('api/_utils/adminAccess.ts', {
     './analyticsSession.js': session,
     './db.js': { default: async () => { connectionCount++; } },
+    '../_models/Learner.js': { default: {} },
     '../_models/Admin.js': { default: { findById: () => ({ select: () => ({ lean: async () => account }) }) } }
   });
 
@@ -101,7 +243,8 @@ test('one sign-in verifies shared-email accounts separately and enforces indepen
     '../_utils/signInCooldown.js': { signInRetryAfter: async () => blockedFor },
     '../_utils/passwords.js': { acceptsPassword(...args) { verificationCalls++; return passwords.acceptsPassword(...args); } }
   }).default;
-  const session = load('api/auth/_session.ts', models).default;
+  const adminAccess = load('api/_utils/adminAccess.ts', { ...models, './analyticsSession.js': adminCookies, './db.js': models['../_utils/db.js'] });
+  const session = load('api/auth/_session.ts', { ...models, '../_utils/adminAccess.js': adminAccess }).default;
   const send = async (handler, req) => {
     const headers = {};
     const res = { ...response(), getHeader: name => headers[name], setHeader: (name, value) => { headers[name] = value; }, end() {} };
@@ -130,12 +273,19 @@ test('one sign-in verifies shared-email accounts separately and enforces indepen
     assert.equal(adminProfile.passwordHash, undefined);
     assert.equal((await signIn('f'.repeat(64))).code, 401);
 
-    admin.passwordHash = learner.passwordHash;
+    admin.learnerId = learner._id;
+    assert.equal((await signIn(admin.passwordHash)).code, 401);
     const both = await signIn(learner.passwordHash);
     assert.equal(both.cookies.length, 2);
     let profiles = (await sessionFor(both.cookies)).body;
     assert.equal(profiles.adminExpiresAt, start + 3600000);
     assert.equal(profiles.learnerExpiresAt, start + 86400000);
+    admin.role = 'moderator';
+    assert.equal((await sessionFor(both.cookies)).body.admin.role, 'moderator');
+    const oldLearnerPassword = learner.passwordHash;
+    learner.passwordHash = 'c'.repeat(64);
+    assert.deepEqual((await sessionFor(both.cookies)).body, { success: true });
+    learner.passwordHash = oldLearnerPassword;
     Date.now = () => start + 3600000;
     profiles = (await sessionFor(both.cookies)).body;
     assert.equal(profiles.admin, undefined);

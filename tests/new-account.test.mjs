@@ -23,10 +23,11 @@ for (const referred of [false, true]) {
     const handler = load('../api/auth/_register.ts', {
       '../_utils/db.js': { default: async () => {} },
       '../_utils/learnerSession.js': { setLearnerSession() {} },
+      '../_utils/registrationEmail.js': { registrationEmailExists: async () => false, registrationEmailIdentity: email => ({ key: email }) },
       '../_utils/registrationOtp.js': { consumeRegistrationCode: async (_email, code) => code === '123456', newRecoveryPhrase: () => 'test-phrase' },
       '../_models/Learner.js': { default: {
         async findOne() { return calls++ === 0 ? null : referrer; },
-        async create(user) { return user; }
+        async init() {}, async create(user) { return user; }
       } }
     }).default;
     const res = { status(code) { this.code = code; return this; }, json(data) { this.data = data; return this; } };

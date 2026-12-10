@@ -46,7 +46,7 @@ export interface EmailDispatchPayload {
   subject: string;
   text: string;
   html?: string;
-  category?: 'learner_otp' | 'admin_invite' | 'password_reset' | 'test';
+  category?: 'learner_otp' | 'password_reset' | 'test';
   metadata?: Record<string, any>;
 }
 
@@ -325,61 +325,6 @@ export async function sendOtpRegistrationEmail(
     html,
     category: 'learner_otp',
     metadata: { displayName, otpCode, recoveryPhrase }
-  });
-}
-
-/**
- * Dispatches Admin Invitation Email with Invite Code and Recovery Phrase
- */
-export async function sendAdminInvitationEmail(
-  toEmail: string,
-  role: string,
-  inviteCode: string,
-  recoveryPhrase: string,
-  inviterUsername: string = 'Super Admin'
-): Promise<EmailDispatchResult> {
-  const activationUrl = new URL("/activate", window.location.origin);
-  activationUrl.hash = new URLSearchParams({ code: inviteCode }).toString();
-  const subject = `Administrator Invitation: You have been invited as ${role.toUpperCase()} on MongoDB Quiz Lab`;
-
-  const text = `Hello,\n\nYou have been authorized by ${inviterUsername} to join the MongoDB Quiz Lab administrator governance portal as a ${role.toUpperCase()}.\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n🔑 Activation Invitation Code: ${inviteCode}\n🛡️ Auto-Generated Recovery Phrase: ${recoveryPhrase}\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n⚠️ IMPORTANT: Keep your Auto-Generated Recovery Phrase safe. You will need it to verify your identity or recover your administrator account if needed.\n\nTo complete your registration:\nOpen ${activationUrl.href} and choose a username and password. Then use the regular site sign-in.\n\nBest regards,\nMongoDB Quiz Lab Administrator Team\nEMTVTech`;
-
-  const html = `
-    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 580px; margin: 0 auto; background-color: #0f172a; color: #f8fafc; border: 1px solid #1e293b; border-radius: 16px; overflow: hidden; padding: 28px;">
-      <div style="border-bottom: 1px solid #334155; padding-bottom: 16px; margin-bottom: 20px;">
-        <span style="font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: #a855f7; font-weight: bold;">🛡️ Admin Portal Authorization</span>
-        <h1 style="color: #ffffff; font-size: 22px; margin: 8px 0 4px 0; font-weight: 800;">Administrator Role Invitation</h1>
-        <p style="color: #94a3b8; font-size: 13px; margin: 0;">Authorized Role: <strong style="color: #38bdf8;">${role.toUpperCase()}</strong> by @${inviterUsername}</p>
-      </div>
-
-      <div style="background-color: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 20px; text-align: center; margin-bottom: 20px;">
-        <span style="color: #94a3b8; font-size: 11px; text-transform: uppercase; font-weight: bold; letter-spacing: 1px; display: block; margin-bottom: 6px;">Your Admin Invitation Code</span>
-        <div style="font-family: monospace; font-size: 28px; font-weight: 900; letter-spacing: 4px; color: #38bdf8; margin: 8px 0;">${inviteCode}</div>
-        <span style="color: #cbd5e1; font-size: 11px;">(Valid for 7 days)</span>
-      </div>
-
-      <div style="background-color: #1e1b4b; border: 1px solid #4338ca; border-radius: 12px; padding: 18px; margin-bottom: 20px;">
-        <div style="color: #c7d2fe; font-size: 12px; font-weight: bold; margin-bottom: 6px;">🛡️ Your Auto-Generated Admin Recovery Phrase</div>
-        <div style="font-family: monospace; font-size: 15px; font-weight: bold; color: #c4b5fd; background-color: #0f172a; border: 1px solid #312e81; padding: 10px 14px; border-radius: 8px; margin-bottom: 8px;">${recoveryPhrase}</div>
-        <p style="color: #cbd5e1; font-size: 11px; margin: 0; line-height: 1.5;">
-          Store this phrase in a secure password manager. It acts as your master identity fallback for credential resets.
-        </p>
-      </div>
-
-      <div style="border-top: 1px solid #334155; padding-top: 16px; font-size: 11px; color: #64748b; line-height: 1.5;">
-        <p style="margin: 0 0 4px 0;"><a style="color: #38bdf8;" href="${activationUrl.href}">Accept your invitation</a> and then sign in using the regular site form.</p>
-        <p style="margin: 0;">EMTVTech Governance & Assessment Platform</p>
-      </div>
-    </div>
-  `;
-
-  return sendRealtimeEmail({
-    to: toEmail,
-    subject,
-    text,
-    html,
-    category: 'admin_invite',
-    metadata: { role, inviteCode, recoveryPhrase, inviterUsername }
   });
 }
 

@@ -27,7 +27,7 @@ export const AdminBroadcasts: React.FC = () => {
   const fetchNotifications = async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/notifications'); // Without audience query, returns all non-expired
+      const res = await fetch('/api/notifications?view=manage', { cache: 'no-store' });
       const data = await res.json();
       if (data.success) {
         setNotifications(data.notifications || []);

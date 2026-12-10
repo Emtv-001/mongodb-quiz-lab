@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { retireAdminInvitations } from './retireAdminInvitations.js';
 
 /**
  * Global is used here to maintain a cached connection across hot reloads
@@ -26,8 +27,11 @@ async function connectToDatabase() {
       dbName: 'MongoDB_QuizLab'
     };
 
-    cached.promise = mongoose.connect(mongoUri, opts).then((mongoose) => {
+    cached.promise = mongoose.connect(mongoUri, opts).then(async (mongoose) => {
       console.log('Successfully connected to MongoDB Atlas!');
+      await retireAdminInvitations(mongoose.connection).catch(() => {
+        console.warn('Legacy instructor invitation cleanup could not be completed.');
+      });
       return mongoose;
     });
   }

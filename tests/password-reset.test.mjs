@@ -152,6 +152,7 @@ test('heartbeat responses exclude password hashes and recovery phrases', async (
     '../_utils/db.js': { default: async () => {} }, '../_utils/errors.js': errorHelper,
     '../_models/Admin.js': { default: model }, '../_models/Learner.js': { default: model },
     '../_utils/analyticsSession.js': { readAnalyticsSession: session },
+    '../_utils/adminAccess.js': { adminSessionHash: async account => account.passwordHash },
     '../_utils/learnerSession.js': { readLearnerSession: session }
   }).default;
   for (const role of ['admin', 'learner']) {

@@ -1,9 +1,9 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import Admin from '../_models/Admin.js';
 import Learner from '../_models/Learner.js';
 import SiteEvent from '../_models/SiteEvent.js';
 import connectToDatabase from '../_utils/db.js';
-import { clearAnalyticsSession, readAnalyticsSession } from '../_utils/analyticsSession.js';
+import { clearAnalyticsSession } from '../_utils/analyticsSession.js';
+import { requireAdmin } from '../_utils/adminAccess.js';
 
 const shareMethods = new Set(['copy', 'whatsapp', 'x', 'device']);
 
@@ -41,17 +41,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     if (req.method !== 'GET') return res.status(405).end();
-    const session = readAnalyticsSession(req);
-    if (!session) return res.status(401).json({ message: 'Sign out and sign in online to view site analytics.' });
-
-    await connectToDatabase();
-    const admin = await Admin.findById(session.id).select('passwordHash role status permissions').lean();
-    if (!admin || (admin.status && admin.status !== 'active') || !session.authenticates(admin.passwordHash)) {
-      return res.status(401).json({ message: 'Sign out and sign in online to view site analytics.' });
-    }
-    if (!['super-admin', 'super_admin'].includes(admin.role) && admin.permissions?.canViewLearnerData !== true) {
-      return res.status(403).json({ message: 'Your admin account does not have permission to view site analytics.' });
-    }
+    if (!await requireAdmin(req, res, 'canViewLearnerData')) return;
 
     const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
     const [result] = await SiteEvent.aggregate([

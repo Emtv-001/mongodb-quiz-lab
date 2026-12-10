@@ -28,19 +28,6 @@ export interface AdminUser {
   permsSynced?: boolean;
 }
 
-export interface AdminInvitation {
-  id: string;
-  email?: string;
-  role: AdminRole;
-  permissions: AdminPermissions;
-  invitationCode: string; // e.g. "INV-98214"
-  recoveryPhrase: string; // Auto-generated unique recovery phrase for the invitee (e.g. "REC-8291-4029-7104")
-  status: 'pending' | 'accepted' | 'expired';
-  expiresAt: number;
-  createdAt: string;
-  createdBy: string;
-}
-
 export type DatabaseEngineType = 'mongodb' | 'postgresql' | 'mysql' | 'dynamodb' | 'sqlite' | 'json';
 
 export interface SchemaField {

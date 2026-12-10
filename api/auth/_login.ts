@@ -35,16 +35,20 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const identity = { $or: [{ email: clean }, { username: clean }] };
     const [learner, adminMatch] = await Promise.all([Learner.findOne(identity), Admin.findOne(identity)]);
     const masterAliases = ['admin@mongodbquizlab.com', 'admin@emtvtech.com', 'uzooejims@gmail.com'];
-    const admin = adminMatch || (masterAliases.includes(clean) ? await Admin.findOne({ username: 'admin' }) : null);
+    const admin = adminMatch || (learner ? await Admin.findOne({ learnerId: learner._id }) : null) ||
+      (masterAliases.includes(clean) ? await Admin.findOne({ username: 'admin' }) : null);
     // Sharing an email never grants access to the other account without its password.
-    const [learnerOk, adminOk] = await Promise.all([
+    const [learnerOk, standaloneAdminOk] = await Promise.all([
       Boolean(learner && learner.verified !== false) && acceptsPassword(Learner, learner, req.body),
-      Boolean(admin && (!admin.status || admin.status === 'active')) && acceptsPassword(Admin, admin, req.body)
+      Boolean(admin && !admin.learnerId && (!admin.status || admin.status === 'active')) && acceptsPassword(Admin, admin, req.body)
     ]);
+    const linkedAdminOk = Boolean(learnerOk && admin?.learnerId && String(admin.learnerId) === String(learner._id) &&
+      (!admin.status || admin.status === 'active'));
+    const adminOk = standaloneAdminOk || linkedAdminOk;
     if (!learnerOk && !adminOk) {
       return res.status(401).json({ success: false, message: 'Invalid email/username or password.' });
     }
-    if (adminOk) setAnalyticsSession(res, String(admin._id), admin.passwordHash);
+    if (adminOk) setAnalyticsSession(res, String(admin._id), linkedAdminOk ? learner.passwordHash : admin.passwordHash);
     else clearAnalyticsSession(res);
     if (learnerOk) setLearnerSession(res, String(learner._id), learner.passwordHash);
     else clearLearnerSession(res);
@@ -52,6 +56,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (user) {
       delete user.passwordHash;
       delete user.recoveryPhrase;
+      delete user.registrationEmailKey;
     }
     return res.status(200).json({ success: true, user });
   } catch (error) {

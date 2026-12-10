@@ -15,14 +15,13 @@ import {
 import {
   getRealtimeLearnerProfiles,
   getAdminDirectory,
-  getAdminInvitations,
   getDatabaseCollections,
   getAuditLogs,
   getSiteCustomization,
   DEFAULT_SITE_CONFIG
 } from '../../services/adminService';
 import { loadProgress } from '../../services/storage';
-import type { AdminInvitation, AdminUser } from '../../types/admin';
+import type { AdminUser } from '../../types/admin';
 
 interface AdminDashboardOverviewProps {
   onNavigateTab: (tab: string) => void;
@@ -31,7 +30,6 @@ interface AdminDashboardOverviewProps {
 export const AdminDashboardOverview: React.FC<AdminDashboardOverviewProps> = ({ onNavigateTab }) => {
   const learners = getRealtimeLearnerProfiles();
   const [admins, setAdmins] = useState<AdminUser[]>([]);
-  const [invites, setInvites] = useState<AdminInvitation[]>([]);
   const databases = getDatabaseCollections();
   const logs = getAuditLogs().slice(0, 6);
   const progress = loadProgress();
@@ -40,7 +38,6 @@ export const AdminDashboardOverview: React.FC<AdminDashboardOverviewProps> = ({ 
   useEffect(() => {
     getSiteCustomization().then(setSiteConfig);
     void getAdminDirectory().then(setAdmins);
-    void getAdminInvitations().then(setInvites);
   }, []);
 
   // Dynamic calculations directly from live student progress
@@ -152,9 +149,7 @@ export const AdminDashboardOverview: React.FC<AdminDashboardOverviewProps> = ({ 
           <div className="text-2xl sm:text-3xl font-black font-mono text-blue-400">
             {admins.length}
           </div>
-          <div className="text-[11px] text-slate-400">
-            {invites.filter(i => i.status === 'pending').length} Pending Email Invites
-          </div>
+
         </div>
       </div>
 

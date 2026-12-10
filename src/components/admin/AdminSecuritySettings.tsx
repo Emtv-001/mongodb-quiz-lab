@@ -459,7 +459,7 @@ export const AdminSecuritySettings: React.FC<AdminSecuritySettingsProps> = ({ cu
           </div>
 
           <p className="text-xs text-slate-400 leading-relaxed">
-            Transactional emails (Learner OTPs, recovery phrases, admin invitations, password resets) are dispatched instantly to recipient email inboxes.
+            Transactional emails (Learner OTPs, recovery phrases, password resets) are dispatched instantly to recipient email inboxes.
           </p>
 
           {/* Test Live Email Form */}

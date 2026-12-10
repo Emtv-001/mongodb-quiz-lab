@@ -29,9 +29,10 @@ const base = 'http://127.0.0.1:' + server.address().port;
 const browser = await puppeteer.launch({ headless: true, args: ['--no-proxy-server'], executablePath: process.env.TEST_BROWSER_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe' });
 const controls = new WeakMap();
 const instructor = { id: '2123456789abcdef01234567', username: 'sampleinstructor', displayName: 'Sample Instructor', email: 'instructor@example.test', role: 'examiner', status: 'active', permissions: { canManageQuestions: true } };
-async function open({ signedIn = false, savedTab = 'learner-hub', pending = 'REF-OLD', search = '', progressFailure = 0, path = '/', cachedAdmin = false } = {}) {
+async function open({ signedIn = false, savedTab = 'learner-hub', pending = 'REF-OLD', search = '', progressFailure = 0, path = '/', cachedAdmin = false, adminRole = 'examiner' } = {}) {
   const page = await browser.newPage();
   const control = { progressFailure, progressReads: 0, progressWrites: 0, cookieClears: 0, loginRequests: 0, admin: false, learner: signedIn };
+  const managed = [];
   controls.set(page, control);
   await page.setRequestInterception(true);
   page.on('request', request => {
@@ -56,8 +57,20 @@ async function open({ signedIn = false, savedTab = 'learner-hub', pending = 'REF
       data.user = control.learner ? account : null;
     }
     if (url.pathname === '/api/auth/session') {
-      if (control.admin) Object.assign(data, { admin: instructor, adminExpiresAt: Date.now() + 3600000 });
+      if (control.admin) Object.assign(data, { admin: { ...instructor, role: adminRole }, adminExpiresAt: Date.now() + 3600000 });
       if (control.learner) Object.assign(data, { learner: account, learnerExpiresAt: Date.now() + 86400000 });
+    }
+    if (url.pathname === '/api/admin/admins') {
+      if (request.method() === 'POST') {
+        const body = JSON.parse(request.postData());
+        managed.push({ ...account, status: 'active', role: body.role });
+        data.admin = managed.at(-1);
+      } else if (request.method() === 'PUT') {
+        const body = JSON.parse(request.postData());
+        const target = managed.find(row => row.id === body.id);
+        Object.assign(target, body);
+        data.admin = target;
+      } else data.admins = managed;
     }
     if (url.pathname === '/api/config') data.config = {};
     if (url.pathname === '/api/questions') data.questions = [];
@@ -226,5 +239,23 @@ try {
   assert.equal(await showPortal(page), false, 'Learner sessions can restore from the server cookie without admin access.');
   await page.close();
 
-  console.log('PASS: learner recovery, shared sign-in, examiner visibility, sign-out, password toggle and cooldown.');
+  page = await open({ path: '/admin', adminRole: 'super-admin' });
+  await page.type('#site-sign-in-name', instructor.email);
+  await page.type('#site-sign-in-password', 'synthetic-admin-test-password');
+  await page.$eval('#site-sign-in-password', node => node.form.requestSubmit());
+  await page.waitForFunction(() => [...document.querySelectorAll('main button')].some(button => button.textContent.includes('Admin Governance')));
+  await page.evaluate(() => [...document.querySelectorAll('main button')].find(button => button.textContent.includes('Admin Governance')).click());
+  await page.waitForFunction(() => document.querySelector('main')?.textContent.includes('Promote a learner'));
+  assert.ok(!(await page.$eval('main', node => node.textContent)).includes('Invitation'));
+  await page.type('main form input', account.email);
+  await page.$eval('main form', form => form.requestSubmit());
+  const rolePicker = 'select[aria-label="Role for samplelearner"]';
+  await page.waitForSelector(rolePicker);
+  assert.equal(await page.$eval(rolePicker, node => node.value), 'sub-admin');
+  await page.select(rolePicker, 'moderator');
+  await page.waitForFunction(selector => !document.querySelector(selector)?.disabled && document.querySelector(selector)?.value === 'moderator', {}, rolePicker);
+  assert.ok((await page.$eval('main', node => node.textContent)).includes('Instructor access updated.'));
+  await page.close();
+
+  console.log('PASS: shared sign-in, cooldown, password toggle, super-admin promotion and instructor role changes.');
 } finally { await browser.close(); await new Promise(resolve => server.close(resolve)); }

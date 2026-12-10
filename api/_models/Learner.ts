@@ -16,6 +16,7 @@ const ReferralRecordSchema = new mongoose.Schema({
 
 const LearnerSchema = new mongoose.Schema({
   email: { type: String, required: true, unique: true, lowercase: true },
+  registrationEmailKey: { type: String, unique: true, sparse: true },
   username: { type: String, required: true, unique: true, lowercase: true },
   displayName: { type: String, required: true },
   passwordHash: { type: String, required: true },

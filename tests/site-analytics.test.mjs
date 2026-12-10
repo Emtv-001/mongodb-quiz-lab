@@ -62,10 +62,18 @@ test('records and classifies visits and shares, deduplicates event IDs, guards r
       }
     } },
     '../_utils/db.js': { default: async () => {} },
-    '../_utils/analyticsSession.js': session
+    '../_utils/analyticsSession.js': session,
+    '../_utils/adminAccess.js': { async requireAdmin(req, res) {
+      const authenticated = session.readAnalyticsSession(req);
+      if (!authenticated || !authenticated.authenticates(admin.passwordHash)) { res.status(401); return null; }
+      if (admin.role !== 'super-admin') { res.status(403); return null; }
+      return admin;
+    } }
   }).default;
   async function call(method, body, headers = {}) {
-    return handler({ method, headers, body }, response());
+    const res = response();
+    await handler({ method, headers, body }, res);
+    return res;
   }
   const eventId = number => '00000000-0000-0000-0000-00000000000' + number;
   assert.equal((await call('POST', { id: eventId(1), kind: 'visit', referral: 'ref-valid' })).code, 204);

@@ -4,6 +4,7 @@ import connectToDatabase from '../_utils/db.js';
 import Learner from '../_models/Learner.js';
 import { setLearnerSession } from '../_utils/learnerSession.js';
 import { consumeRegistrationCode, newRecoveryPhrase, requestRegistrationCode } from '../_utils/registrationOtp.js';
+import { registrationEmailExists, registrationEmailIdentity } from '../_utils/registrationEmail.js';
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') {
@@ -18,6 +19,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(400).json({ success: false, message: 'Enter a valid email address.' });
     }
     await connectToDatabase();
+    if (await registrationEmailExists(cleanEmail)) {
+      return res.status(409).json({ success: false, message: 'This email or a similar address is already registered. Sign in or use a different email.' });
+    }
     if (action === 'request') return await requestRegistrationCode(cleanEmail, res);
     const cleanUsername = typeof username === 'string' ? username.toLowerCase().trim() : '';
     if (!/^[a-z0-9_]{3,40}$/.test(cleanUsername) || typeof passwordHash !== 'string' || !/^[a-f0-9]{64}$/.test(passwordHash) ||
@@ -87,8 +91,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const totalCoins = baseCoins + bonusCoinsForNewUser;
     const totalXp = baseXp + bonusXpForNewUser;
 
+    await Learner.init();
     const newUser = await Learner.create({
       email: cleanEmail,
+      registrationEmailKey: registrationEmailIdentity(cleanEmail).key,
       username: cleanUsername,
       displayName: displayName || cleanUsername,
       passwordHash,
@@ -108,7 +114,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     setLearnerSession(res, String(newUser._id), newUser.passwordHash);
     return res.status(200).json({
       success: true,
-      user: { ...(newUser.toObject ? newUser.toObject() : newUser), passwordHash: undefined },
+      user: { ...(newUser.toObject ? newUser.toObject() : newUser), passwordHash: undefined, registrationEmailKey: undefined },
       referralApplied: Boolean(referredByUsername),
       referredBy: referredByUsername,
       bonusCoins: bonusCoinsForNewUser,

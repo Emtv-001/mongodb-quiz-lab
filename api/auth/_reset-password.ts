@@ -53,6 +53,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     } else {
       account = role === 'admin' ? await Admin.findOne(adminFilter) : await Learner.findOne(learnerFilter);
     }
+    if (role === 'admin' && account?.learnerId) {
+      account = await Learner.findById(account.learnerId);
+      role = 'learner';
+    }
     if (!account) return res.status(400).json({ success: false, message: 'We could not verify this account. Check your details or contact the site administrator.' });
     const Model: any = role === 'admin' ? Admin : Learner;
     const target = role + ':' + String(account._id);

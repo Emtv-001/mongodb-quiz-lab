@@ -14,6 +14,8 @@ interface AppNotification {
 export const GlobalNotificationPopup: React.FC<{ audience: 'learners' | 'admins', userCreatedAt?: string }> = ({ audience, userCreatedAt }) => {
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
+  const [dismissing, setDismissing] = useState(false);
+  const [dismissError, setDismissError] = useState('');
 
   useEffect(() => {
     const fetchNotifications = async () => {
@@ -23,7 +25,7 @@ export const GlobalNotificationPopup: React.FC<{ audience: 'learners' | 'admins'
         const data = await response.json();
         if (!data.success || !Array.isArray(data.notifications)) return;
         
-        const dismissed = JSON.parse(localStorage.getItem('dismissed_notifications') || '[]');
+        const dismissed = audience === 'admins' ? [] : JSON.parse(localStorage.getItem('dismissed_notifications') || '[]');
         
         const unseen = data.notifications.filter((n: AppNotification) => {
           if (!n.showPopup) return false;
@@ -43,7 +45,7 @@ export const GlobalNotificationPopup: React.FC<{ audience: 'learners' | 'admins'
       }
     };
     fetchNotifications();
-  }, [audience]);
+  }, [audience, userCreatedAt]);
 
   if (notifications.length === 0 || currentIndex >= notifications.length) {
     return null;
@@ -51,7 +53,26 @@ export const GlobalNotificationPopup: React.FC<{ audience: 'learners' | 'admins'
 
   const currentNotification = notifications[currentIndex];
 
-  const handleDismiss = () => {
+  const handleDismiss = async () => {
+    if (dismissing) return;
+    if (audience === 'admins') {
+      setDismissing(true);
+      setDismissError('');
+      try {
+        const response = await fetch('/api/notifications', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: currentNotification._id })
+        });
+        if (!response.ok && response.status !== 404) throw new Error();
+        setCurrentIndex(previous => previous + 1);
+      } catch {
+        setDismissError('Could not dismiss this alert. Please try again.');
+      } finally {
+        setDismissing(false);
+      }
+      return;
+    }
     const dismissed = JSON.parse(localStorage.getItem('dismissed_notifications') || '[]');
     dismissed.push(currentNotification._id);
     localStorage.setItem('dismissed_notifications', JSON.stringify(dismissed));
@@ -89,15 +110,19 @@ export const GlobalNotificationPopup: React.FC<{ audience: 'learners' | 'admins'
           </div>
           <button 
             onClick={handleDismiss}
+            disabled={dismissing}
+            aria-label="Dismiss alert"
             className="text-gray-500 hover:text-gray-700 transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
         <p className="text-sm opacity-90">{currentNotification.message}</p>
+        {dismissError && <p role="alert" className="mt-2 text-sm">{dismissError}</p>}
         <div className="mt-3 flex justify-end">
           <button 
             onClick={handleDismiss}
+            disabled={dismissing}
             className="text-xs font-medium bg-white/50 hover:bg-white/80 px-3 py-1 rounded transition-colors"
           >
             Dismiss

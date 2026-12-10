@@ -4,7 +4,6 @@ import { GlobalNotificationPopup } from '../common/GlobalNotificationPopup';
 import {
   getSiteCustomization,
   DEFAULT_SITE_CONFIG,
-  getDeletionStatements,
   deleteSubAdmin,
   isMasterAccount
 } from '../../services/adminService';
@@ -24,7 +23,6 @@ import { DEFAULT_QUESTIONS } from '../../data/questions';
 import { ALL_TOPICS } from '../../services/storage';
 import { DifficultyLevel, MongoTopic, Question, QuestionType, CurriculumLevel } from '../../types';
 import { loadCustomQuestions, saveCustomQuestions, sanitizeQuestion } from '../../services/storage';
-import { getFeedbackEntries } from '../../services/feedbackService';
 import { ErrorBoundary } from '../common/ErrorBoundary';
 
 import {
@@ -100,6 +98,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onSignOut }) 
   const canAccessTab = (tab: AdminTab): boolean => {
     if (!currentUser) return false;
     if (currentUser.role === 'super-admin' || currentUser.role === 'super_admin') return true;
+    if (tab === 'admins') return false;
     if (tab === 'statements' || tab === 'broadcasts') return false;
     const perm = TAB_PERMISSIONS[tab];
     return !perm || Boolean(currentUser.permissions?.[perm]);
@@ -160,33 +159,27 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onSignOut }) 
   const [unreadStatementsCount, setUnreadStatementsCount] = useState(0);
 
   useEffect(() => {
-    const fetchCounts = async () => {
-      if (currentUser?.role === 'super-admin' || currentUser?.role === 'super_admin') {
-        const feedbacks = await getFeedbackEntries();
-        const totalFeedbacks = feedbacks.length;
-        const lastSeenFBCount = Number(localStorage.getItem('mongo_quiz_last_seen_feedback_count') || '0');
-        
-        if (currentAdminTab === 'feedback') {
-          localStorage.setItem('mongo_quiz_last_seen_feedback_count', totalFeedbacks.toString());
-          setUnreadFeedbackCount(0);
-        } else {
-          setUnreadFeedbackCount(Math.max(0, totalFeedbacks - lastSeenFBCount));
-        }
-
-        const statements = await getDeletionStatements();
-        const totalStatements = statements.length;
-        const lastSeenStatementsCount = Number(localStorage.getItem('mongo_quiz_last_seen_statements_count') || '0');
-
-        if (currentAdminTab === 'statements') {
-          localStorage.setItem('mongo_quiz_last_seen_statements_count', totalStatements.toString());
-          setUnreadStatementsCount(0);
-        } else {
-          setUnreadStatementsCount(Math.max(0, totalStatements - lastSeenStatementsCount));
-        }
+    if (!['super-admin', 'super_admin'].includes(currentUser.role)) return;
+    let active = true;
+    const refresh = async () => {
+      const section = currentAdminTab === 'feedback' || currentAdminTab === 'statements' ? currentAdminTab : null;
+      try {
+        const res = await fetch('/api/notifications?view=unread', section ? {
+          method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ section })
+        } : { cache: 'no-store' });
+        if (!res.ok || !active) return;
+        const data = await res.json();
+        if (!active) return;
+        setUnreadFeedbackCount(data.feedback);
+        setUnreadStatementsCount(data.statements);
+      } catch {
+        // Keep the last confirmed counts if the request fails.
       }
     };
-    fetchCounts();
-  }, [currentAdminTab, currentUser]);
+    void refresh();
+    const timer = window.setInterval(refresh, 30000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [currentAdminTab, currentUser.id, currentUser.role]);
 
   const handleLogout = async () => {
     try {

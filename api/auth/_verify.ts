@@ -5,11 +5,13 @@ import Learner from '../_models/Learner.js';
 import Admin from '../_models/Admin.js';
 import { readAnalyticsSession } from '../_utils/analyticsSession.js';
 import { readLearnerSession } from '../_utils/learnerSession.js';
+import { adminSessionHash } from '../_utils/adminAccess.js';
 
 function profile(account: any) {
   const data = account.toObject ? account.toObject() : { ...account };
   delete data.passwordHash;
   delete data.recoveryPhrase;
+  delete data.registrationEmailKey;
   return data;
 }
 
@@ -35,7 +37,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         if (!admin) {
           return res.status(200).json({ valid: false, reason: 'deleted', message: 'Your admin account has been deleted by a Super Admin.' });
         }
-        if (!session.authenticates(admin.passwordHash)) return res.status(401).json({ valid: false, message: 'Please sign in again.' });
+        const hash = await adminSessionHash(admin);
+        if (!hash || !session.authenticates(hash)) return res.status(401).json({ valid: false, message: 'Please sign in again.' });
         if (admin.status === 'suspended') {
           return res.status(200).json({ valid: false, reason: 'suspended', message: 'Your admin account has been suspended.' });
         }

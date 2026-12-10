@@ -3,7 +3,6 @@ import {
   AdminUser,
   AdminRole,
   AdminPermissions,
-  AdminInvitation,
   SiteCustomization,
   GenericDatabaseCollection,
   AdminAuditLog,
@@ -14,7 +13,6 @@ import {
 import { hashPassword, passwordVersion } from './passwordHash';
 import { ALL_DATASETS } from '../data/seedData';
 import { loadProgress } from './storage';
-import { sendAdminInvitationEmail } from './emailService';
 
 export const MASTER_ADMIN_EMAIL = 'admin@emtvtech.com';
 export const MASTER_ADMIN_PHONE = '09018537763';
@@ -196,120 +194,11 @@ export async function getAdminDirectory(): Promise<AdminUser[]> {
   } catch { return getAdminUsers(); }
 }
 
-export async function getAdminInvitations(): Promise<AdminInvitation[]> {
-  try {
-    const response = await fetch('/api/admin/invites', { cache: 'no-store' });
-    if (!response.ok) return [];
-    const data = await response.json();
-    return data.invites ?? [];
-  } catch { return []; }
-}
-
 export function generateRecoveryPhrase(): string {
   const num1 = Math.floor(1000 + Math.random() * 9000);
   const num2 = Math.floor(1000 + Math.random() * 9000);
   const num3 = Math.floor(1000 + Math.random() * 9000);
   return `REC-${num1}-${num2}-${num3}`;
-}
-
-export async function createAdminInvitationCode(
-  role: AdminUser['role'],
-  permissions: AdminPermissions,
-  creatorUsername: string = 'admin'
-): Promise<{ success: boolean; message: string; invitation?: AdminInvitation }> {
-  const authError = authorize(creatorUsername, 'canManageSubAdmins');
-  if (authError) return { success: false, message: authError };
-
-  if (role === 'super-admin' || role === 'super_admin') {
-    return { success: false, message: "The Super Admin role is reserved for the Master account and cannot be assigned." };
-  }
-
-  try {
-    const res = await fetch('/api/admin/invites', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ role, permissions: permissions || getRolePermissions(role) })
-    });
-    const data = await res.json();
-    if (!res.ok || !data.success || !data.invite) return { success: false, message: data.message || "Failed to create invitation." };
-    const invitation = { ...data.invite, id: data.invite._id || data.invite.id };
-    void addAuditLog(creatorUsername, "Generate Admin Invite Code", "security", "Created an instructor invitation.");
-    return { success: true, message: "Invitation created.", invitation };
-  } catch {
-    return { success: false, message: "Unable to create an invitation. Please try again." };
-  }
-}
-
-export async function acceptAdminInvitation(
-  invitationCodeInput: string,
-  details: { username: string; email: string; displayName: string; passwordPlain: string }
-): Promise<{ success: boolean; message: string; user?: AdminUser; recoveryPhrase?: string; assignedRole?: string }> {
-  const cleanCode = invitationCodeInput.trim().toUpperCase();
-  
-  if (details.passwordPlain.length < 6) return { success: false, message: 'Password must be at least 6 characters long.' };
-  try {
-    const res = await fetch('/api/admin/invites', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'accept', invitationCode: cleanCode,
-        username: details.username, email: details.email, displayName: details.displayName,
-        passwordHash: await hashPassword(details.passwordPlain), passwordVersion
-      })
-    });
-    const data = await res.json();
-    if (!res.ok || !data.success || !data.user) return { success: false, message: data.message || 'Invitation could not be accepted.' };
-    const user: AdminUser = { ...data.user, id: data.user._id || data.user.id };
-    window.dispatchEvent(new CustomEvent('admin_invitations_updated'));
-    return {
-      success: true, message: 'Your administrator account is now active.',
-      user, recoveryPhrase: user.recoveryPhrase, assignedRole: user.role
-    };
-  } catch {
-    return { success: false, message: 'Unable to accept invitation. Please check your connection and retry.' };
-  }
-}
-
-export async function cancelAdminInvitation(id: string, executorUsername: string = 'admin'): Promise<{ success: boolean; message: string }> {
-  const authError = authorize(executorUsername, 'canManageSubAdmins');
-  if (authError) return { success: false, message: authError };
-
-  try {
-    const res = await fetch(`/api/admin/invites?id=${id}`, { method: 'DELETE' });
-    const data = await res.json();
-    if (!data.success) return { success: false, message: data.message };
-  } catch (e: any) {
-    return { success: false, message: e.message };
-  }
-
-  addAuditLog(executorUsername, 'Cancel Admin Invite', 'security', `Revoked invitation ${id}`);
-  return { success: true, message: "Invitation cancelled." };
-}
-
-export async function updateSubAdmin(
-  id: string,
-  updates: Partial<AdminUser>,
-  executorUsername: string = 'admin'
-): Promise<{ success: boolean; message: string }> {
-  const authError = authorize(executorUsername, 'canManageSubAdmins');
-  
-  const safeUpdates: Partial<AdminUser> = { ...updates };
-  delete safeUpdates.id;
-
-  try {
-    const res = await fetch('/api/admin/admins', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, ...safeUpdates })
-    });
-    const data = await res.json();
-    if (!data.success) return { success: false, message: data.message };
-  } catch (e: any) {
-    return { success: false, message: e.message };
-  }
-
-  addAuditLog(executorUsername, 'Update Administrator', 'security', `Updated account/permissions for admin ID: ${id}`);
-
-  return { success: true, message: "Administrator details updated successfully." };
 }
 
 /**

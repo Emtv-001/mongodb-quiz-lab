@@ -18,7 +18,6 @@ import { ReviewView } from './components/review/ReviewView';
 import { LearnerGamificationView } from './components/learner/LearnerGamificationView';
 import { LearnerFeedbackView } from './components/learner/LearnerFeedbackView';
 import { LearnerRegistrationPage } from './components/learner/LearnerRegistrationPage';
-import { InvitationActivation } from './components/learner/InvitationActivation';
 import { DEFAULT_QUESTIONS } from './data/questions';
 
 import { QuizConfigModal } from './components/quiz/QuizConfigModal';
@@ -30,7 +29,6 @@ import { registrationIntent, initialTab, accountTab, savedNavigationTab, consume
 import type { AdminUser } from './types/admin';
 
 export function App() {
-  const [activatingInvitation, setActivatingInvitation] = useState(() => /^\/activate\/?$/.test(window.location.pathname));
   const [adminUser, setAdminUser] = useState<AdminUser | null | undefined>(undefined);
   const [adminExpiry, setAdminExpiry] = useState(0);
   const [learnerExpiry, setLearnerExpiry] = useState(0);
@@ -298,10 +296,6 @@ export function App() {
 
   const handleSelectTab = (requestedTab: NavTab) => {
     const tab = accountTab(requestedTab, Boolean(getActiveLearnerId()));
-    if (activatingInvitation && tab !== 'datasets') {
-      window.history.replaceState(null, '', '/');
-      setActivatingInvitation(false);
-    }
     if (tab === 'admin') {
       if (!isAdminEntry(window.location.pathname, window.location.search)) window.history.pushState(null, '', '/admin');
       setCurrentTab('admin');
@@ -549,14 +543,7 @@ export function App() {
         {/* Content View Area */}
         <main ref={mainContentRef} className="flex-1 h-full overflow-y-auto overscroll-contain touch-pan-y p-4 sm:p-6 lg:p-8 min-w-0 w-full max-w-full">
           <ErrorBoundary fallbackName="Main View">
-            {activatingInvitation ? (
-              <InvitationActivation onClose={() => {
-                window.history.replaceState(null, '', '/');
-                setActivatingInvitation(false);
-                setCurrentTab('learner-hub');
-                setRequestSignIn(true);
-              }} />
-            ) : currentTab === 'admin' ? (
+            { currentTab === 'admin' ? (
               adminUser === undefined ? <p role="status">Checking your session…</p> :
                 adminUser ? <AdminView key={adminUser.id} currentUser={adminUser} onSignOut={signOut} /> : renderLearnerProfile(true)
             ) : progressReady ? renderContent() : databaseError ? (
