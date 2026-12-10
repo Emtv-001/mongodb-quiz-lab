@@ -22,7 +22,7 @@ const response = () => ({
 
 test('admin authorization requires an active signed session and the right role', async () => {
   process.env.ADMIN_SESSION_SECRET = 'access-check-fixture';
-  const session = load('api/_utils/analyticsSession.ts', { 'node:crypto': crypto });
+  const session = load('api/_utils/analyticsSession.ts', { 'node:crypto': crypto, './sessionCookie.js': load('api/_utils/sessionCookie.ts', {}) });
   const id = '0123456789abcdef01234567';
   const account = { status: 'active', role: 'moderator', username: 'fixture', permissions: { canViewLearnerData: true }, passwordHash: 'fixture-hash' };
   let connectionCount = 0;
@@ -36,7 +36,7 @@ test('admin authorization requires an active signed session and the right role',
   await requireAdmin({ headers: {} }, denied, 'canViewLearnerData');
   assert.equal(denied.code, 401);
   assert.equal(connectionCount, 0);
-  const learnerSession = load('api/_utils/learnerSession.ts', { 'node:crypto': crypto });
+  const learnerSession = load('api/_utils/learnerSession.ts', { 'node:crypto': crypto, './sessionCookie.js': load('api/_utils/sessionCookie.ts', {}) });
   let learnerCookie;
   learnerSession.setLearnerSession({ setHeader(_name, value) { learnerCookie = value.split(';')[0]; } }, id, account.passwordHash);
   const rejectedLearner = response();
@@ -72,6 +72,75 @@ test('public settings exclude provider credentials even if returned by the datab
   await handler({ method: 'GET' }, res);
   assert.equal(res.code, 200);
   assert.deepEqual(res.body.config, { siteName: 'Quiz Lab' });
+});
+
+test('one sign-in verifies shared-email accounts separately and enforces independent session lifetimes', async () => {
+  process.env.ADMIN_SESSION_SECRET = 'unified-login-fixture';
+  const dependencies = { 'node:crypto': crypto, './sessionCookie.js': load('api/_utils/sessionCookie.ts', {}) };
+  const learnerCookies = load('api/_utils/learnerSession.ts', dependencies);
+  const adminCookies = load('api/_utils/analyticsSession.ts', dependencies);
+  const email = 'shared@example.test';
+  const learner = { _id: '0123456789abcdef01234567', email, username: 'student', verified: true, passwordHash: 'a'.repeat(64) };
+  const admin = { _id: '1123456789abcdef01234567', email, username: 'admin', status: 'active', role: 'sub-admin', passwordHash: 'b'.repeat(64) };
+  const model = user => ({ default: {
+    findOne: async filter => (filter.username === user.username ||
+      filter.$or?.some(part => part.email === user.email || part.username === user.username)) ? user : null,
+    findById: () => ({ select() { return this; }, lean: async () => user })
+  } });
+  const models = {
+    '../_models/Admin.js': model(admin), '../_models/Learner.js': model(learner),
+    '../_utils/db.js': { default: async () => {} },
+    '../_utils/errors.js': { publicError(_res, error) { throw error; } },
+    '../_utils/analyticsSession.js': adminCookies, '../_utils/learnerSession.js': learnerCookies
+  };
+  const login = load('api/auth/_login.ts', { ...models, '../_utils/passwords.js': load('api/_utils/passwords.ts', {}) }).default;
+  const session = load('api/auth/_session.ts', models).default;
+  const send = async (handler, req) => {
+    const headers = {};
+    const res = { ...response(), getHeader: name => headers[name], setHeader: (name, value) => { headers[name] = value; }, end() {} };
+    await handler({ headers: {}, ...req }, res);
+    return { ...res, cookies: headers['Set-Cookie'] };
+  };
+  const signIn = (passwordHash, emailOrUsername = email) => send(login, { method: 'POST', body: { emailOrUsername, passwordHash } });
+  const cookieHeader = cookies => cookies.map(cookie => cookie.split(';')[0]).join('; ');
+  const sessionFor = cookies => send(session, { method: 'GET', headers: { cookie: cookieHeader(cookies) } });
+  const realNow = Date.now;
+  const start = Math.floor(realNow() / 1000) * 1000;
+  Date.now = () => start;
+  try {
+    const learnerLogin = await signIn(learner.passwordHash);
+    assert.equal(learnerLogin.code, 200);
+    assert.equal(learnerLogin.body.user.passwordHash, undefined);
+    assert.equal((await sessionFor(learnerLogin.cookies)).body.admin, undefined);
+    assert.match(learnerLogin.cookies.find(cookie => cookie.startsWith('quizlab_learner_session=')), /Max-Age=86400/);
+    const adminLogin = await signIn(admin.passwordHash, 'admin@mongodbquizlab.com');
+    assert.equal(adminLogin.code, 200);
+    assert.equal(adminLogin.body.user, null);
+    const adminCookie = adminLogin.cookies.find(cookie => cookie.startsWith('quizlab_admin_session='));
+    assert.doesNotMatch(adminCookie, /Max-Age|Expires/i);
+    const adminProfile = (await sessionFor(adminLogin.cookies)).body.admin;
+    assert.equal(adminProfile.role, 'sub-admin');
+    assert.equal(adminProfile.passwordHash, undefined);
+    assert.equal((await signIn('f'.repeat(64))).code, 401);
+
+    admin.passwordHash = learner.passwordHash;
+    const both = await signIn(learner.passwordHash);
+    assert.equal(both.cookies.length, 2);
+    let profiles = (await sessionFor(both.cookies)).body;
+    assert.equal(profiles.adminExpiresAt, start + 3600000);
+    assert.equal(profiles.learnerExpiresAt, start + 86400000);
+    Date.now = () => start + 3600000;
+    profiles = (await sessionFor(both.cookies)).body;
+    assert.equal(profiles.admin, undefined);
+    assert.equal(profiles.learner.id, learner._id);
+    Date.now = () => start + 86400000;
+    assert.deepEqual((await sessionFor(both.cookies)).body, { success: true });
+    const logout = await send(login, { method: 'DELETE' });
+    assert.equal(logout.code, 204);
+    assert.equal(logout.cookies.filter(cookie => cookie.includes('Max-Age=0')).length, 2);
+  } finally {
+    Date.now = realNow;
+  }
 });
 
 test('signup codes are delivered out of band, expire, have an attempt limit, and are single-use', async () => {

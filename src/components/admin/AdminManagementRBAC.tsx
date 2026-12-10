@@ -1,8 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { AdminUser, AdminPermissions, AdminRole, AdminInvitation } from '../../types/admin';
 import {
-  getAdminUsers,
-  getAdminInvitations,
   createAdminInvitationCode,
   acceptAdminInvitation,
   cancelAdminInvitation,
@@ -253,7 +251,6 @@ export const AdminManagementRBAC: React.FC<AdminManagementRBACProps> = ({ curren
       setDeleteAdminError(null);
       refreshData();
       if (isSelf) {
-        sessionStorage.removeItem('mongo_quiz_logged_admin_user');
         window.location.reload();
       } else {
         setStatusMsg({ text: res.message, isError: false });
@@ -580,20 +577,19 @@ export const AdminManagementRBAC: React.FC<AdminManagementRBACProps> = ({ curren
                       <button
                         type="button"
                         onClick={() => {
-                          navigator.clipboard.writeText(lastCreatedInvite.invitationCode);
-                          alert(`Copied Code: ${lastCreatedInvite.invitationCode}`);
+                          const url = new URL('/activate', window.location.origin);
+                          url.hash = new URLSearchParams({ code: lastCreatedInvite.invitationCode }).toString();
+                          void navigator.clipboard.writeText(url.href).then(() => alert('Invitation link copied.'));
                         }}
                         className="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded text-[10px] font-bold"
                       >
-                        Copy Code
+                        Copy invitation link
                       </button>
                     </div>
                   </div>
 
                   <div className="p-2.5 bg-slate-950/80 rounded-lg border border-slate-800 text-[11px] text-slate-400 space-y-1">
-                    <div>1. Securely share this Invitation Code with the assignee.</div>
-                    <div>2. They can navigate to the Admin Login page and click <strong>"Accept Invite Code"</strong> to complete their account setup.</div>
-                    <div>3. The assignee will receive their unique recovery phrase upon successful activation.</div>
+                    <div>Share this link privately with the recipient. After activating their account and saving their recovery phrase, they can sign in through the regular site form.</div>
                   </div>
                 </div>
 

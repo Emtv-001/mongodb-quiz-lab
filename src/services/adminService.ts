@@ -11,8 +11,7 @@ import {
   DatabaseEngineType,
   DeletionStatement
 } from '../types/admin';
-import { sha256Sync } from './security';
-import { hashPassword, passwordLoginPayload, passwordVersion } from './passwordHash';
+import { hashPassword, passwordVersion } from './passwordHash';
 import { ALL_DATASETS } from '../data/seedData';
 import { loadProgress } from './storage';
 import { sendAdminInvitationEmail } from './emailService';
@@ -21,8 +20,6 @@ export const MASTER_ADMIN_EMAIL = 'admin@emtvtech.com';
 export const MASTER_ADMIN_PHONE = '09018537763';
 export const ROOT_SECURITY_EMAIL = 'uzooejims@gmail.com';
 
-const ADMIN_USERS_KEY = 'mongo_quiz_admin_users_v3';
-const ADMIN_INVITES_KEY = 'mongo_quiz_admin_invites_v3';
 const GENERIC_DATABASES_KEY = 'mongo_quiz_generic_databases_v3';
 const AUDIT_LOGS_KEY = 'mongo_quiz_admin_audit_logs_v3';
 
@@ -117,95 +114,22 @@ export async function addAuditLog(
 /**
  * Admin User Store & Management
  */
-export function getAdminUsers(): AdminUser[] {
-  let users: AdminUser[] = [];
+let activeAdminProfile: AdminUser | null = null;
+
+export function setActiveAdminProfile(profile: AdminUser | null) {
+  activeAdminProfile = profile;
+  // Remove records left in storage by earlier releases.
   try {
-    const raw = localStorage.getItem(ADMIN_USERS_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) users = parsed;
+    for (const key of ['mongo_quiz_admin_users_v3', 'mongo_quiz_admin_users_v2', 'mongo_quiz_admin_users',
+      'mongo_quiz_admin_creds_v2', 'mongo_quiz_admin_invites_v3', 'mongo_quiz_logged_admin_user', 'mongo_quiz_logged_admin_user_pending']) {
+      localStorage.removeItem(key);
+      sessionStorage.removeItem(key);
     }
   } catch {}
+}
 
-  // Check legacy storage keys if empty or to merge older admin entries
-  if (users.length === 0) {
-    try {
-      const raw2 = localStorage.getItem('mongo_quiz_admin_users_v2') || localStorage.getItem('mongo_quiz_admin_users');
-      if (raw2) {
-        const parsed2 = JSON.parse(raw2);
-        if (Array.isArray(parsed2)) users = parsed2;
-      }
-    } catch {}
-  }
-
-  // Ensure master admin is always present and fully populated
-  const masterIndex = users.findIndex(u => u.id === 'admin_master_1' || u.username.toLowerCase() === 'admin');
-  if (masterIndex === -1) {
-    const masterAdmin: AdminUser = {
-      id: 'admin_master_1',
-      username: 'admin',
-      displayName: 'Chief Administrator (EMTV)',
-      email: MASTER_ADMIN_EMAIL,
-      phone: MASTER_ADMIN_PHONE,
-      role: 'super-admin',
-      permissions: FULL_PERMISSIONS,
-      passwordHash: sha256Sync('AdminEMTV'),
-      status: 'active',
-      createdAt: '2026-09-01T00:00:00.000Z',
-      createdBy: 'system'
-    };
-    users.unshift(masterAdmin);
-    saveAdminUsers(users);
-  } else {
-    // Repair any missing properties on master admin
-    let updated = false;
-    if (!users[masterIndex].email) { users[masterIndex].email = MASTER_ADMIN_EMAIL; updated = true; }
-    if (!users[masterIndex].phone) { users[masterIndex].phone = MASTER_ADMIN_PHONE; updated = true; }
-    if (updated) saveAdminUsers(users);
-  }
-
-  // Ensure all other sub-admins have a recovery phrase
-  let hasRepaired = false;
-
-  // One-time removal of admin accounts requested by the Master Super Admin
-  const PURGE_FLAG = 'mongo_quiz_admin_purge_v1';
-  const PURGED_EMAILS = ['uzooejims@gmail.com'];
-  if (!localStorage.getItem(PURGE_FLAG)) {
-    const before = users.length;
-    users = users.filter(u => isMasterAccount(u) || !PURGED_EMAILS.includes((u.email || '').trim().toLowerCase()));
-    if (users.length !== before) {
-      hasRepaired = true;
-      addAuditLog('admin', 'Delete Administrator', 'security', `Removed admin account(s): ${PURGED_EMAILS.join(', ')}`);
-    }
-    try { localStorage.setItem(PURGE_FLAG, '1'); } catch {}
-  }
-
-  users.forEach(u => {
-    // The master account is the only Super Admin
-    if (!isMasterAccount(u) && (u.role === 'super-admin' || u.role === 'super_admin')) {
-      u.role = 'sub-admin';
-      u.permissions = getRolePermissions('sub-admin');
-      hasRepaired = true;
-    }
-    if (!u.recoveryPhrase) {
-      u.recoveryPhrase = generateRecoveryPhrase();
-      hasRepaired = true;
-    }
-    // One-time migration: sync permissions with the assigned role
-    if (!u.permsSynced) {
-      u.permissions = getRolePermissions(u.role);
-      u.permsSynced = true;
-      hasRepaired = true;
-    }
-    // Super admins always retain full rights
-    if ((u.role === 'super-admin' || u.role === 'super_admin') && Object.values(u.permissions).some(v => !v)) {
-      u.permissions = { ...FULL_PERMISSIONS };
-      hasRepaired = true;
-    }
-  });
-  if (hasRepaired) saveAdminUsers(users);
-
-  return users;
+export function getAdminUsers(): AdminUser[] {
+  return activeAdminProfile ? [activeAdminProfile] : [];
 }
 
 export function isMasterAccount(u: Pick<AdminUser, 'id' | 'username'> & { email?: string; role?: string }): boolean {
@@ -263,67 +187,22 @@ function authorize(executorUsername: string, perm: keyof AdminPermissions): stri
   return null;
 }
 
-export function saveAdminUsers(users: AdminUser[]): void {
+export async function getAdminDirectory(): Promise<AdminUser[]> {
   try {
-    localStorage.setItem(ADMIN_USERS_KEY, JSON.stringify(users));
-  } catch (err) {
-    console.error("Failed to save admin users", err);
-  }
+    const response = await fetch('/api/admin/admins', { cache: 'no-store' });
+    if (!response.ok) return getAdminUsers();
+    const data = await response.json();
+    return (data.admins ?? []).map((admin: AdminUser & { _id?: string }) => ({ ...admin, id: admin._id || admin.id }));
+  } catch { return getAdminUsers(); }
 }
 
-export async function authenticateAdminUser(usernameOrEmail: string, passwordCandidate: string): Promise<{ success: boolean; user?: AdminUser; error?: string }> {
+export async function getAdminInvitations(): Promise<AdminInvitation[]> {
   try {
-    const clean = usernameOrEmail.trim().toLowerCase();
-    const proof = await passwordLoginPayload(passwordCandidate);
-
-    // 1. Try Cloud Authentication via MongoDB Atlas
-    const res = await fetch('/api/admin/auth/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: clean, ...proof })
-    });
-    
-    const data = await res.json().catch(() => null);
-    if (data && data.success && data.user) {
-      const user = data.user;
-      user.id = user._id || user.id;
-      
-      const users = getAdminUsers();
-      const existingIdx = users.findIndex((u: AdminUser) => u.username.toLowerCase() === user.username.toLowerCase());
-      if (existingIdx === -1) {
-        users.push(user);
-      } else {
-        users[existingIdx] = { ...users[existingIdx], ...user, passwordHash: undefined, recoveryPhrase: undefined };
-      }
-      saveAdminUsers(users);
-      
-      addAuditLog(user.username, 'Admin Login', 'auth', 'Successful authentication from web portal (Cloud)');
-      return { success: true, user };
-    }
-
-    return { success: false, error: safeUserMessage(data?.message, 'Invalid username/email or password.') };
-  } catch {
-    return { success: false, error: 'We could not sign you in. Please check your connection and try again.' };
-  }
-}
-
-
-/**
- * EMAIL-BASED ADMIN INVITATIONS WORKFLOW
- */
-export function getAdminInvitations(): AdminInvitation[] {
-  try {
-    const raw = localStorage.getItem(ADMIN_INVITES_KEY);
-    return raw ? JSON.parse(raw) : [];
-  } catch {
-    return [];
-  }
-}
-
-export function saveAdminInvitations(invites: AdminInvitation[]): void {
-  try {
-    localStorage.setItem(ADMIN_INVITES_KEY, JSON.stringify(invites));
-  } catch {}
+    const response = await fetch('/api/admin/invites', { cache: 'no-store' });
+    if (!response.ok) return [];
+    const data = await response.json();
+    return data.invites ?? [];
+  } catch { return []; }
 }
 
 export function generateRecoveryPhrase(): string {
@@ -496,7 +375,7 @@ export async function deleteSubAdmin(
   reasonCategory: string = 'administrative-removal',
   statement: string = 'Administrator account removed.'
 ): Promise<{ success: boolean; message: string }> {
-  let targetUser = getFreshAdminUser(id);
+  const targetUser = getFreshAdminUser(id) || (await getAdminDirectory()).find(user => user.id === id);
   if (targetUser && (targetUser.role === 'super_admin' || targetUser.role === 'super-admin' || isMasterAccount(targetUser))) {
     return { success: false, message: 'Super Admin accounts cannot be deleted.' };
   }

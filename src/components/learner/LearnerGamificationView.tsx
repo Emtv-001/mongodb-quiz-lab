@@ -60,7 +60,9 @@ interface LearnerGamificationViewProps {
   onGoToMockExams: () => void;
   maintenanceMode?: boolean;
   requestSignIn?: boolean;
+  signInOnMount?: boolean;
   onSignInRequestHandled?: () => void;
+  onSignedIn: () => Promise<boolean>;
 }
 
 export const LearnerGamificationView: React.FC<LearnerGamificationViewProps> = ({
@@ -69,7 +71,9 @@ export const LearnerGamificationView: React.FC<LearnerGamificationViewProps> = (
   onGoToMockExams,
   maintenanceMode,
   requestSignIn,
-  onSignInRequestHandled
+  signInOnMount,
+  onSignInRequestHandled,
+  onSignedIn
 }) => {
   const [account, setAccount] = useState<RegisteredLearnerAccount | null>(() => getRegisteredLearnerAccount());
   const [stats, setStats] = useState(() => getLearnerGamificationStats(progress));
@@ -78,7 +82,7 @@ export const LearnerGamificationView: React.FC<LearnerGamificationViewProps> = (
   // Modal States
   const [showRegisterModal, setShowRegisterModal] = useState(false);
 
-  const [showLoginModal, setShowLoginModal] = useState(false);
+  const [showLoginModal, setShowLoginModal] = useState(Boolean(signInOnMount));
   useEffect(() => {
     if (!requestSignIn) return;
     if (!getRegisteredLearnerAccount()) setShowLoginModal(true);
@@ -293,6 +297,7 @@ export const LearnerGamificationView: React.FC<LearnerGamificationViewProps> = (
     setActiveLoadingTask(null);
     
     if (res.success && res.account) {
+      void onSignedIn();
       localStorage.removeItem('mongo_quiz_pending_referral_code');
       refreshAccountState();
       setShowRegisterModal(false);
@@ -321,7 +326,11 @@ export const LearnerGamificationView: React.FC<LearnerGamificationViewProps> = (
     const res = await loginLearner(loginIdentifier, loginPassword);
     setIsAuthenticating(false);
     setActiveLoadingTask(null);
-    if (res.success && res.account) {
+    if (res.success) {
+      if (!await onSignedIn()) {
+        setLoginError('We could not confirm your session. Please try signing in again.');
+        return;
+      }
       refreshAccountState();
       setShowLoginModal(false);
       setShowRegisterModal(false);
@@ -334,10 +343,14 @@ export const LearnerGamificationView: React.FC<LearnerGamificationViewProps> = (
   };
 
   // Handle Logout
-  const handleLogoutClick = () => {
+  const handleLogoutClick = async () => {
     if (confirm("Are you sure you want to log out of your gamification profile?")) {
-      logoutLearner();
-      refreshAccountState();
+      try {
+        await logoutLearner();
+        refreshAccountState();
+      } catch {
+        alert('Could not sign out. Please try again.');
+      }
     }
   };
 
@@ -1590,7 +1603,7 @@ export const LearnerGamificationView: React.FC<LearnerGamificationViewProps> = (
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <h3 className="text-base font-bold text-white flex items-center space-x-2">
                 <LogIn className="w-5 h-5 text-emerald-400" />
-                <span>Sign In to Gamification Profile</span>
+                <span>Sign in</span>
               </h3>
               <button
                 onClick={() => setShowLoginModal(false)}

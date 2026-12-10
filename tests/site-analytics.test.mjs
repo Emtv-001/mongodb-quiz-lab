@@ -27,7 +27,7 @@ function response() {
 }
 
 process.env.ADMIN_SESSION_SECRET = 'local-test-only';
-const session = load('../api/_utils/analyticsSession.ts');
+const session = load('../api/_utils/analyticsSession.ts', { './sessionCookie.js': load('../api/_utils/sessionCookie.ts') });
 const id = '0123456789abcdef01234567';
 const cookieResponse = response();
 session.setAnalyticsSession(cookieResponse, id, 'test-password-hash');

@@ -1,35 +1,54 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import connectToDatabase from '../_utils/db.js';
 import Learner from '../_models/Learner.js';
-import { setLearnerSession } from '../_utils/learnerSession.js';
+import Admin from '../_models/Admin.js';
+import { clearLearnerSession, setLearnerSession } from '../_utils/learnerSession.js';
+import { clearAnalyticsSession, setAnalyticsSession } from '../_utils/analyticsSession.js';
 import { acceptsPassword } from '../_utils/passwords.js';
+import { publicError } from '../_utils/errors.js';
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.headers?.['sec-fetch-site'] === 'cross-site') return res.status(403).end();
+  if (req.method === 'DELETE') {
+    clearLearnerSession(res);
+    clearAnalyticsSession(res);
+    return res.status(204).end();
+  }
   if (req.method !== 'POST') {
     return res.status(405).json({ success: false, message: 'Method Not Allowed' });
   }
 
   try {
-    await connectToDatabase();
-    
     const { emailOrUsername } = req.body ?? {};
-    if (typeof emailOrUsername !== 'string' || !emailOrUsername.trim()) return res.status(400).json({ success: false, message: 'Enter your registered email or username.' });
+    if (typeof emailOrUsername !== 'string' || !emailOrUsername.trim() || emailOrUsername.length > 254) {
+      return res.status(400).json({ success: false, message: 'Enter your registered email or username.' });
+    }
     const clean = emailOrUsername.trim().toLowerCase();
-
-    const user = await Learner.findOne({ 
-      $or: [{ email: clean }, { username: clean }] 
-    });
-
-    if (user?.passwordVersion === 'sha256-v2' && req.body.passwordVersion !== 'sha256-v2') return res.status(409).json({ success: false, message: 'This page is out of date. Please refresh it and sign in again.' });
-    if (!await acceptsPassword(Learner, user, req.body)) {
+    await connectToDatabase();
+    const identity = { $or: [{ email: clean }, { username: clean }] };
+    const [learner, adminMatch] = await Promise.all([Learner.findOne(identity), Admin.findOne(identity)]);
+    const masterAliases = ['admin@mongodbquizlab.com', 'admin@emtvtech.com', 'uzooejims@gmail.com'];
+    const admin = adminMatch || (masterAliases.includes(clean) ? await Admin.findOne({ username: 'admin' }) : null);
+    // Sharing an email never grants access to the other account without its password.
+    const [learnerOk, adminOk] = await Promise.all([
+      Boolean(learner && learner.verified !== false) && acceptsPassword(Learner, learner, req.body),
+      Boolean(admin && (!admin.status || admin.status === 'active')) && acceptsPassword(Admin, admin, req.body)
+    ]);
+    if (!learnerOk && !adminOk) {
       return res.status(401).json({ success: false, message: 'Invalid email/username or password.' });
     }
-
-    if (user.verified === false) return res.status(403).json({ success: false, message: 'This account is not active. Please contact the site administrator.' });
-    setLearnerSession(res, String(user._id), user.passwordHash);
+    if (adminOk) setAnalyticsSession(res, String(admin._id), admin.passwordHash);
+    else clearAnalyticsSession(res);
+    if (learnerOk) setLearnerSession(res, String(learner._id), learner.passwordHash);
+    else clearLearnerSession(res);
+    const user = learnerOk ? (learner.toObject ? learner.toObject() : { ...learner }) : null;
+    if (user) {
+      delete user.passwordHash;
+      delete user.recoveryPhrase;
+    }
     return res.status(200).json({ success: true, user });
-  } catch (error: any) {
-    console.error('Login error:', error);
-    return res.status(500).json({ success: false, message: 'Internal server error.' });
+  } catch (error) {
+    return publicError(res, error);
   }
 }

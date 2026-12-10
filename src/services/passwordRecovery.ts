@@ -17,13 +17,13 @@ async function call(body: Record<string, unknown>) {
   }
 }
 const key = (role: string) => 'quizlab_reset_' + role;
-export async function requestRecovery(identifier: string, role: 'admin' | 'learner') {
+export async function requestRecovery(identifier: string, role: 'admin' | 'learner' | 'site') {
   if (!identifier.trim()) return { success: false, message: 'Enter your registered email or username.' };
   const result = await call({ action: 'request', role, emailOrUsername: identifier.trim() });
   if (result.success) sessionStorage.setItem(key(role), JSON.stringify({ identifier: identifier.trim(), expiresAt: Date.now() + 300000 }));
   return result;
 }
-export function enterRecoveryCode(identifier: string | undefined, code: string, role: 'admin' | 'learner') {
+export function enterRecoveryCode(identifier: string | undefined, code: string, role: 'admin' | 'learner' | 'site') {
   try {
     const session = JSON.parse(sessionStorage.getItem(key(role)) || 'null');
     if (!session || Date.now() > session.expiresAt || (identifier && session.identifier.toLowerCase() !== identifier.trim().toLowerCase())) return { success: false, message: 'Please request a new verification code for this account.' };
@@ -33,7 +33,7 @@ export function enterRecoveryCode(identifier: string | undefined, code: string, 
     return { success: true, message: 'Code entered. It will be verified when you reset your password.' };
   } catch { return { success: false, message: 'Please request a new verification code.' }; }
 }
-export async function finishRecovery(password: string, role: 'admin' | 'learner', identifier?: string) {
+export async function finishRecovery(password: string, role: 'admin' | 'learner' | 'site', identifier?: string) {
   if (password.trim().length < 6) return { success: false, message: 'New password must be at least six characters long.' };
   try {
     const session = JSON.parse(sessionStorage.getItem(key(role)) || 'null');
@@ -43,7 +43,7 @@ export async function finishRecovery(password: string, role: 'admin' | 'learner'
     return result;
   } catch { return { success: false, message: 'Please request a new verification code.' }; }
 }
-export async function recoverWithPhrase(identifier: string, phrase: string, password: string, role: 'admin' | 'learner') {
+export async function recoverWithPhrase(identifier: string, phrase: string, password: string, role: 'admin' | 'learner' | 'site') {
   if (!identifier.trim() || !phrase.trim()) return { success: false, message: 'Enter your registered email or username and recovery phrase.' };
   if (password.trim().length < 6) return { success: false, message: 'New password must be at least six characters long.' };
   return call({ role, emailOrUsername: identifier.trim(), recoveryPhrase: phrase.trim(), newPasswordHash: await hashPassword(password), passwordVersion });

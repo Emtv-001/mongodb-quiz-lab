@@ -20,7 +20,7 @@ const id = '0123456789abcdef01234567';
 
 test('progress session rejects forged and expired cookies and changed passwords', () => {
   process.env.ADMIN_SESSION_SECRET = 'test-only';
-  const session = load('../api/_utils/learnerSession.ts', { 'node:crypto': createRequire(import.meta.url)('node:crypto') });
+  const session = load('../api/_utils/learnerSession.ts', { 'node:crypto': createRequire(import.meta.url)('node:crypto'), './sessionCookie.js': load('../api/_utils/sessionCookie.ts', {}) });
   let cookie;
   session.setLearnerSession({ setHeader: (_name, value) => { cookie = value; } }, id, 'hash');
   assert.match(cookie, /HttpOnly; Secure; SameSite=Strict/);

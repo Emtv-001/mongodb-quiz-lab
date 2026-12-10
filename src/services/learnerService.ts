@@ -293,13 +293,14 @@ export async function loginLearner(
 
     const data = await response.json().catch(() => null);
 
-    if (data && data.success && data.user) {
+    if (response.ok && data?.success) {
+      if (!data.user) return { success: true, message: 'Signed in.' };
       const account: RegisteredLearnerAccount = {
         ...data.user,
-        id: data.user._id || data.user.id
+        id: data.user._id || data.user.id,
+        passwordHash: proof.passwordHash
       };
       saveRegisteredLearnerAccount(account);
-      await fetchDatabaseProgress();
       return { success: true, message: `Welcome back, ${account.displayName}!`, account };
     }
 
@@ -313,9 +314,11 @@ export async function loginLearner(
 /**
  * Learner logout
  */
-export function logoutLearner(): void {
+export async function logoutLearner(): Promise<void> {
+  const response = await fetch('/api/auth/login', { method: 'DELETE', signal: AbortSignal.timeout(10000) });
+  if (!response.ok) throw new Error('Could not sign out. Please try again.');
   saveRegisteredLearnerAccount(null);
-  void fetch('/api/learners/progress', { method: 'DELETE' }).catch(() => {});
+  window.dispatchEvent(new Event('site_signed_out'));
 }
 
 /**
@@ -402,11 +405,11 @@ export async function deleteLearnerAccount(
 }
 
 
-export async function requestLearnerPasswordResetOtp(identifier: string) { return requestRecovery(identifier, 'learner'); }
-export function verifyLearnerPasswordResetOtp(code: string) { return enterRecoveryCode(undefined, code, 'learner'); }
-export async function completeLearnerPasswordReset(password: string, identifier?: string) { return finishRecovery(password, 'learner', identifier); }
+export async function requestLearnerPasswordResetOtp(identifier: string) { return requestRecovery(identifier, 'site'); }
+export function verifyLearnerPasswordResetOtp(code: string) { return enterRecoveryCode(undefined, code, 'site'); }
+export async function completeLearnerPasswordReset(password: string, identifier?: string) { return finishRecovery(password, 'site', identifier); }
 export async function recoverLearnerAccountWithPhrase(identifier: string, phrase: string, password: string) {
-  return recoverWithPhrase(identifier, phrase, password, 'learner');
+  return recoverWithPhrase(identifier, phrase, password, 'site');
 }
 export function getLearnerGamificationStats(progress: StudentProgress) {
   const account = getRegisteredLearnerAccount();

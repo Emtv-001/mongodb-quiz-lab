@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { getSiteCustomization, DEFAULT_SITE_CONFIG } from './services/adminService';
+import { getSiteCustomization, DEFAULT_SITE_CONFIG, setActiveAdminProfile } from './services/adminService';
 import { MongoTopic, QuizMode, QuizSession } from './types';
 import { createSession } from './services/quizEngine';
 import { loadProgress, saveProgress, fetchDatabaseProgress, getActiveLearnerId, ProgressLoadError } from './services/storage';
-import { syncProgressToAtlas, logoutLearner, saveRegisteredLearnerAccount } from './services/learnerService';
+import { syncProgressToAtlas, logoutLearner, saveRegisteredLearnerAccount, getRegisteredLearnerAccount } from './services/learnerService';
 import { Navbar } from './components/layout/Navbar';
 import { Sidebar, NavTab } from './components/layout/Sidebar';
 import { SeedDataModal } from './components/common/SeedDataModal';
@@ -18,57 +18,103 @@ import { ReviewView } from './components/review/ReviewView';
 import { LearnerGamificationView } from './components/learner/LearnerGamificationView';
 import { LearnerFeedbackView } from './components/learner/LearnerFeedbackView';
 import { LearnerRegistrationPage } from './components/learner/LearnerRegistrationPage';
+import { InvitationActivation } from './components/learner/InvitationActivation';
 import { DEFAULT_QUESTIONS } from './data/questions';
 
 import { QuizConfigModal } from './components/quiz/QuizConfigModal';
 import { QuizSetupOptions } from './services/quizEngine';
 import { EMTVLoader } from './components/common/EMTVLoader';
-import { useAuthHeartbeat } from './hooks/useAuthHeartbeat';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { recordSiteVisit } from './services/siteAnalytics';
 import { registrationIntent, initialTab, accountTab, savedNavigationTab, consumeRegistrationLink, isAdminEntry } from './services/navigation';
 import type { AdminUser } from './types/admin';
 
 export function App() {
-  useAuthHeartbeat();
+  const [activatingInvitation, setActivatingInvitation] = useState(() => /^\/activate\/?$/.test(window.location.pathname));
   const [adminUser, setAdminUser] = useState<AdminUser | null | undefined>(undefined);
-  const adminCheck = useRef(0);
-  const adminSigningOut = useRef(false);
-  const refreshAdminSession = useCallback(async () => {
-    if (adminSigningOut.current) return null;
-    const check = ++adminCheck.current;
-    const user = await fetch('/api/admin/session', { cache: 'no-store', signal: AbortSignal.timeout(10000) })
-      .then(async response => {
-        if (!response.ok) return null;
-        const { success, user } = await response.json();
-        return success && user?.id ? user as AdminUser : null;
-      }).catch(() => null);
-    if (adminCheck.current !== check) return null;
+  const [adminExpiry, setAdminExpiry] = useState(0);
+  const [learnerExpiry, setLearnerExpiry] = useState(0);
+  const sessionCheck = useRef(0);
+  const signingOut = useRef(false);
+
+  const updateAdminProfile = useCallback((user: AdminUser | null) => {
+    setActiveAdminProfile(user);
     setAdminUser(user);
-    return user;
   }, []);
-  const signOutAdmin = async () => {
-    adminSigningOut.current = true;
-    adminCheck.current++;
+
+  const refreshSiteSession = useCallback(async () => {
+    if (signingOut.current) return;
+    const check = ++sessionCheck.current;
     try {
-      const response = await fetch('/api/admin/session', { method: 'DELETE', signal: AbortSignal.timeout(10000) });
-      if (!response.ok) throw new Error('Could not end the admin session. Please try again.');
-      setAdminUser(null);
+      const response = await fetch('/api/auth/session', { cache: 'no-store', signal: AbortSignal.timeout(10000) });
+      if (!response.ok) throw new Error('Session verification failed');
+      const data = await response.json();
+      if (sessionCheck.current !== check) return;
+      const admin = data.admin?.id ? data.admin as AdminUser : null;
+      updateAdminProfile(admin);
+      setAdminExpiry(Number(data.adminExpiresAt) || 0);
+      setLearnerExpiry(Number(data.learnerExpiresAt) || 0);
+
+      const current = getRegisteredLearnerAccount();
+      if (data.learner?.id) {
+        const account = current?.id === data.learner.id ? { ...current, ...data.learner } : data.learner;
+        if (JSON.stringify(current) !== JSON.stringify(account)) saveRegisteredLearnerAccount(account);
+      } else if (getActiveLearnerId()) {
+        saveRegisteredLearnerAccount(null);
+      }
+      return { admin, learner: data.learner?.id ? data.learner : null };
+    } catch {
+      if (sessionCheck.current === check) updateAdminProfile(null);
+    }
+  }, [updateAdminProfile]);
+
+  const signOut = async () => {
+    signingOut.current = true;
+    sessionCheck.current++;
+    try {
+      await logoutLearner();
     } finally {
-      adminSigningOut.current = false;
+      signingOut.current = false;
     }
   };
   const hasAdminSession = Boolean(adminUser);
-  useEffect(() => { void refreshAdminSession(); }, [refreshAdminSession]);
+  const hasSession = hasAdminSession || Boolean(learnerExpiry);
+  useEffect(() => { void refreshSiteSession(); }, [refreshSiteSession]);
   useEffect(() => {
-    const refresh = () => { void refreshAdminSession(); };
+    const refresh = () => { void refreshSiteSession(); };
+    const signedOut = () => {
+      sessionCheck.current++;
+      updateAdminProfile(null);
+      setAdminExpiry(0);
+      setLearnerExpiry(0);
+    };
     window.addEventListener('focus', refresh);
-    const interval = hasAdminSession ? window.setInterval(refresh, 30000) : undefined;
+    window.addEventListener('site_signed_out', signedOut);
+    const interval = hasSession ? window.setInterval(refresh, 30000) : undefined;
     return () => {
       window.removeEventListener('focus', refresh);
+      window.removeEventListener('site_signed_out', signedOut);
       if (interval !== undefined) window.clearInterval(interval);
     };
-  }, [hasAdminSession, refreshAdminSession]);
+  }, [hasSession, refreshSiteSession, updateAdminProfile]);
+  useEffect(() => {
+    if (!adminExpiry) return;
+    const timeout = window.setTimeout(() => {
+      sessionCheck.current++;
+      updateAdminProfile(null);
+      setAdminExpiry(0);
+    }, Math.max(0, adminExpiry - Date.now()));
+    return () => window.clearTimeout(timeout);
+  }, [adminExpiry, updateAdminProfile]);
+  useEffect(() => {
+    if (!learnerExpiry) return;
+    const timeout = window.setTimeout(() => {
+      sessionCheck.current++;
+      saveRegisteredLearnerAccount(null);
+      setLearnerExpiry(0);
+    }, Math.max(0, learnerExpiry - Date.now()));
+    return () => window.clearTimeout(timeout);
+  }, [learnerExpiry]);
   useEffect(recordSiteVisit, []);
   const [globalSiteConfig, setGlobalSiteConfig] = useState(DEFAULT_SITE_CONFIG);
 
@@ -112,11 +158,11 @@ export function App() {
     const onHistory = () => {
       const adminEntry = isAdminEntry(window.location.pathname, window.location.search);
       setCurrentTab(previous => adminEntry ? 'admin' : previous === 'admin' ? 'dashboard' : previous);
-      if (adminEntry) void refreshAdminSession();
+      if (adminEntry) void refreshSiteSession();
     };
     window.addEventListener('popstate', onHistory);
     return () => window.removeEventListener('popstate', onHistory);
-  }, [refreshAdminSession]);
+  }, [refreshSiteSession]);
 
 
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
@@ -252,10 +298,14 @@ export function App() {
 
   const handleSelectTab = (requestedTab: NavTab) => {
     const tab = accountTab(requestedTab, Boolean(getActiveLearnerId()));
+    if (activatingInvitation && tab !== 'datasets') {
+      window.history.replaceState(null, '', '/');
+      setActivatingInvitation(false);
+    }
     if (tab === 'admin') {
       if (!isAdminEntry(window.location.pathname, window.location.search)) window.history.pushState(null, '', '/admin');
       setCurrentTab('admin');
-      void refreshAdminSession();
+      void refreshSiteSession();
       return;
     }
     if (tab !== 'datasets' && isAdminEntry(window.location.pathname, window.location.search)) {
@@ -299,6 +349,32 @@ export function App() {
     setActiveSession(null);
     setCurrentTab('dashboard');
   };
+
+  const handleSiteSignIn = async () => {
+    const session = await refreshSiteSession();
+    if (!session?.admin && !session?.learner) return false;
+    if (session.admin) {
+      if (!isAdminEntry(window.location.pathname, window.location.search)) window.history.pushState(null, '', '/admin');
+      setCurrentTab('admin');
+    } else if (isAdminEntry(window.location.pathname, window.location.search)) {
+      window.history.replaceState(null, '', '/');
+      setCurrentTab('learner-hub');
+    }
+    return true;
+  };
+
+  const renderLearnerProfile = (directEntry = false) => (
+    <LearnerGamificationView
+      key={directEntry ? 'direct-entry' : 'learner-profile'}
+      progress={progress}
+      onGoToPractice={() => handleStartQuiz('practice')}
+      onGoToMockExams={() => handleSelectTab('mock-exam-selector')}
+      requestSignIn={requestSignIn}
+      signInOnMount={directEntry}
+      onSignInRequestHandled={() => setRequestSignIn(false)}
+      onSignedIn={handleSiteSignIn}
+    />
+  );
 
   const renderContent = () => {
     if (globalSiteConfig.maintenanceMode && currentTab !== 'admin') {
@@ -392,6 +468,7 @@ export function App() {
         return (
           <LearnerRegistrationPage
             onRegistrationSuccess={() => {
+              void refreshSiteSession();
               setProgress(loadProgress());
               handleSelectTab('learner-hub');
             }}
@@ -401,16 +478,7 @@ export function App() {
         );
 
       case 'learner-hub':
-        return (
-          <LearnerGamificationView
-            progress={progress}
-            onGoToPractice={() => handleStartQuiz('practice')}
-            onGoToMockExams={() => handleSelectTab('mock-exam-selector')}
-            maintenanceMode={Boolean(globalSiteConfig.maintenanceMode)}
-            requestSignIn={requestSignIn}
-            onSignInRequestHandled={() => setRequestSignIn(false)}
-          />
-        );
+        return renderLearnerProfile();
 
       case 'feedback':
         return <LearnerFeedbackView />;
@@ -481,9 +549,16 @@ export function App() {
         {/* Content View Area */}
         <main ref={mainContentRef} className="flex-1 h-full overflow-y-auto overscroll-contain touch-pan-y p-4 sm:p-6 lg:p-8 min-w-0 w-full max-w-full">
           <ErrorBoundary fallbackName="Main View">
-            {currentTab === 'admin' ? (
-              adminUser === undefined ? <p role="status">Checking your instructor session…</p> :
-                <AdminView currentUser={adminUser} onSignedIn={refreshAdminSession} onSignOut={signOutAdmin} />
+            {activatingInvitation ? (
+              <InvitationActivation onClose={() => {
+                window.history.replaceState(null, '', '/');
+                setActivatingInvitation(false);
+                setCurrentTab('learner-hub');
+                setRequestSignIn(true);
+              }} />
+            ) : currentTab === 'admin' ? (
+              adminUser === undefined ? <p role="status">Checking your session…</p> :
+                adminUser ? <AdminView key={adminUser.id} currentUser={adminUser} onSignOut={signOut} /> : renderLearnerProfile(true)
             ) : progressReady ? renderContent() : databaseError ? (
               <section role="alert" className="mx-auto mt-8 max-w-xl rounded-2xl border border-slate-700 bg-slate-900 p-6 sm:p-8">
                 <h1 className="text-xl font-bold text-white">{signInRequired ? 'Please sign in again' : 'Your saved progress could not load'}</h1>
@@ -498,7 +573,7 @@ export function App() {
                     saveRegisteredLearnerAccount(null);
                   }}>Sign in again</button> : <>
                     <button className="rounded-lg bg-emerald-500 px-5 py-3 font-bold text-slate-950 hover:bg-emerald-400" onClick={() => void reloadDatabaseProgress()}>Try again</button>
-                    <button className="rounded-lg border border-slate-600 px-5 py-3 font-semibold text-white hover:bg-slate-800" onClick={() => { logoutLearner(); setCurrentTab('learner-hub'); }}>Sign out</button>
+                    <button className="rounded-lg border border-slate-600 px-5 py-3 font-semibold text-white hover:bg-slate-800" onClick={() => { void signOut().then(() => setCurrentTab('learner-hub')).catch(() => setDatabaseError('Could not sign out. Please try again.')); }}>Sign out</button>
                   </>}
                 </div>
               </section>

@@ -31,7 +31,7 @@ const controls = new WeakMap();
 const instructor = { id: '2123456789abcdef01234567', username: 'sampleinstructor', displayName: 'Sample Instructor', email: 'instructor@example.test', role: 'examiner', status: 'active', permissions: { canManageQuestions: true } };
 async function open({ signedIn = false, savedTab = 'learner-hub', pending = 'REF-OLD', search = '', progressFailure = 0, path = '/', cachedAdmin = false } = {}) {
   const page = await browser.newPage();
-  const control = { progressFailure, progressReads: 0, progressWrites: 0, cookieClears: 0, admin: false };
+  const control = { progressFailure, progressReads: 0, progressWrites: 0, cookieClears: 0, admin: false, learner: signedIn };
   controls.set(page, control);
   await page.setRequestInterception(true);
   page.on('request', request => {
@@ -39,18 +39,24 @@ async function open({ signedIn = false, savedTab = 'learner-hub', pending = 'REF
     if (url.origin !== base) return request.abort();
     if (!url.pathname.startsWith('/api/')) return request.continue();
     let data = { success: true };
-    if (url.pathname === '/api/admin/auth/login') { control.admin = true; data.user = instructor; }
-    if (url.pathname === '/api/admin/session') {
+    if (url.pathname === '/api/auth/login') {
       if (request.method() === 'DELETE') {
         control.admin = false;
+        control.learner = false;
         return request.respond({ status: 204 });
       }
-      if (!control.admin) return request.respond({ status: 401, contentType: 'application/json', body: '{"success":false}' });
-      data.user = instructor;
+      const { emailOrUsername } = JSON.parse(request.postData() || '{}');
+      control.admin = emailOrUsername === instructor.email;
+      control.learner = !control.admin;
+      control.progressFailure = 0;
+      data.user = control.learner ? account : null;
+    }
+    if (url.pathname === '/api/auth/session') {
+      if (control.admin) Object.assign(data, { admin: instructor, adminExpiresAt: Date.now() + 3600000 });
+      if (control.learner) Object.assign(data, { learner: account, learnerExpiresAt: Date.now() + 86400000 });
     }
     if (url.pathname === '/api/config') data.config = {};
     if (url.pathname === '/api/questions') data.questions = [];
-    if (url.pathname === '/api/auth/login') { data.user = account; control.progressFailure = 0; }
     if (url.pathname === '/api/auth/verify') data = { valid: true, user: account };
     if (url.pathname === '/api/learners/progress') {
       if (request.method() === 'DELETE') control.cookieClears++;
@@ -102,6 +108,7 @@ try {
 
   page = await open({ signedIn: false, savedTab: 'learner-hub', search: '?utm_source=recovery' });
   assert.equal(await passwordFields(page), 0, 'Saved referrals must not open registration in the learner hub.');
+  controls.get(page).learner = true;
   await page.evaluate(account => {
     // Reproduce the post-authentication account event and the resulting database-load remount.
     localStorage.setItem('mongo_quiz_learner_accounts_directory_v2', JSON.stringify({ [account.id]: account }));
@@ -156,18 +163,21 @@ try {
   page = await open({ savedTab: 'admin', cachedAdmin: true });
   assert.equal(await showPortal(page), false, 'A cached admin must not reveal the tab.');
   assert.equal(await passwordFields(page), 0, 'A stale admin tab must not replace the guest dashboard.');
+  assert.equal(await page.evaluate(() => sessionStorage.getItem('mongo_quiz_logged_admin_user')), null);
   await page.close();
 
   page = await open({ signedIn: true, progressFailure: 401, path: '/admin' });
   assert.equal(await showPortal(page), false, 'Learner sign-in must not reveal the admin tab.');
   const passwordInput = 'main input[type=password]';
   await page.waitForSelector(passwordInput);
+  assert.ok(!(await page.$eval('main', node => node.textContent)).includes('Instructor & Admin Portal'));
   await page.$eval(passwordInput, node => node.form.querySelector('input[type=text]').focus());
   await page.keyboard.type(instructor.email);
   await page.type(passwordInput, 'synthetic-admin-test-password');
   await page.$eval(passwordInput, node => node.form.requestSubmit());
   await page.waitForFunction(() => document.querySelector('main')?.textContent.includes('Sample Instructor'));
   assert.equal(await showPortal(page), true, 'The examiner role must see the admin tab after server confirmation.');
+  assert.equal(await page.evaluate(() => [...Object.values(localStorage), ...Object.values(sessionStorage)].some(value => value.includes('Sample Instructor'))), false);
   await page.reload({ waitUntil: 'networkidle0' });
   await page.waitForFunction(() => document.querySelector('main')?.textContent.includes('Sample Instructor'));
   await page.evaluate(() => [...document.querySelectorAll('main button')].find(button => button.textContent.includes('Lock & Logout')).click());
@@ -175,6 +185,18 @@ try {
   assert.equal(await showPortal(page), false, 'Signing out must hide the admin tab.');
   await page.reload({ waitUntil: 'networkidle0' });
   assert.equal(await passwordFields(page), 1, 'The direct URL must show sign-in after logout.');
+  await page.close();
+
+  page = await open({ path: '/admin' });
+  await page.type('input[placeholder="Enter email or username..."]', account.email);
+  await page.type(passwordInput, 'synthetic-learner-test-password');
+  await page.$eval(passwordInput, node => node.form.requestSubmit());
+  await page.waitForFunction(() => window.location.pathname === '/' && document.querySelector('main')?.textContent.includes('Sample Learner'));
+  assert.equal(await showPortal(page), false, 'The ordinary sign-in form never elevates a learner.');
+  await page.evaluate(() => sessionStorage.removeItem('mongo_quiz_active_learner_session_v2'));
+  await page.reload({ waitUntil: 'networkidle0' });
+  await page.waitForFunction(() => document.querySelector('main')?.textContent.includes('Sample Learner'));
+  assert.equal(await showPortal(page), false, 'Learner sessions can restore from the server cookie without admin access.');
   await page.close();
 
   console.log('PASS: learner recovery, admin URL/sign-in, examiner visibility, admin refresh and sign-out.');

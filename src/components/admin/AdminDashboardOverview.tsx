@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import {
   getRealtimeLearnerProfiles,
-  getAdminUsers,
+  getAdminDirectory,
   getAdminInvitations,
   getDatabaseCollections,
   getAuditLogs,
@@ -22,6 +22,7 @@ import {
   DEFAULT_SITE_CONFIG
 } from '../../services/adminService';
 import { loadProgress } from '../../services/storage';
+import type { AdminInvitation, AdminUser } from '../../types/admin';
 
 interface AdminDashboardOverviewProps {
   onNavigateTab: (tab: string) => void;
@@ -29,8 +30,8 @@ interface AdminDashboardOverviewProps {
 
 export const AdminDashboardOverview: React.FC<AdminDashboardOverviewProps> = ({ onNavigateTab }) => {
   const learners = getRealtimeLearnerProfiles();
-  const admins = getAdminUsers();
-  const invites = getAdminInvitations();
+  const [admins, setAdmins] = useState<AdminUser[]>([]);
+  const [invites, setInvites] = useState<AdminInvitation[]>([]);
   const databases = getDatabaseCollections();
   const logs = getAuditLogs().slice(0, 6);
   const progress = loadProgress();
@@ -38,6 +39,8 @@ export const AdminDashboardOverview: React.FC<AdminDashboardOverviewProps> = ({ 
 
   useEffect(() => {
     getSiteCustomization().then(setSiteConfig);
+    void getAdminDirectory().then(setAdmins);
+    void getAdminInvitations().then(setInvites);
   }, []);
 
   // Dynamic calculations directly from live student progress

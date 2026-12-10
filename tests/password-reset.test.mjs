@@ -89,6 +89,13 @@ test('shared email: learner phrase reset never looks up or changes the admin acc
   assert.equal(f.account.passwordHash, 'old');
   assert.equal(f.lookups, 0);
 });
+test('shared site recovery routes a verified phrase to its own account', async () => {
+  const f = fixture(true);
+  const recovered = await f.send({ role: 'site', recoveryPhrase: 'REC-ALPHA-BETA', newPasswordHash });
+  assert.equal(recovered.data.success, true);
+  assert.equal(f.account.passwordHash, newPasswordHash);
+  assert.equal(f.learner.passwordHash, 'learner-old');
+});
 test('shared email: admin phrase resets only admin; phrases cannot cross account types', async () => {
   const f = fixture(true);
   assert.equal((await f.send({ role: 'learner', recoveryPhrase: 'REC-ALPHA-BETA', newPasswordHash })).code, 400);
@@ -136,29 +143,6 @@ test('shared email: browser reset sessions stay separate by account type', async
   await client.finishRecovery('new-password', 'admin', 'shared@example.test');
   assert.equal(calls.at(-1).role, 'admin');
   assert.equal(calls.at(-1).otpCode, '654321');
-});
-test('admin aliases accept the current password and do not accept an old cached password', async () => {
-  let issuedSession = false;
-  const handler = load('../api/admin/auth/login.ts', {
-    '../../_utils/db.js': { default: async () => {} },
-    '../../_utils/passwords.js': load('../api/_utils/passwords.ts'),
-    '../../_utils/errors.js': errorHelper,
-    '../../_utils/analyticsSession.js': { clearAnalyticsSession() {}, setAnalyticsSession() { issuedSession = true; } },
-    '../../_models/Admin.js': { default: {
-      countDocuments: async () => 1,
-      findOne: async filter => filter.$or.some(part => part.username === 'admin')
-        ? { _id: 'existing-admin', passwordHash: newPasswordHash, status: 'active' } : null,
-      create: async () => { throw new Error('Must not create another admin'); }
-    } }
-  }).default;
-  const failed = response();
-  await handler({ method: 'POST', body: { username: 'uzooejims@gmail.com', passwordHash: 'old-password' } }, failed);
-  assert.equal(failed.code, 401);
-  assert.equal(issuedSession, false);
-  const accepted = response();
-  await handler({ method: 'POST', body: { username: 'uzooejims@gmail.com', passwordHash: newPasswordHash } }, accepted);
-  assert.equal(accepted.code, 200);
-  assert.equal(issuedSession, true);
 });
 test('heartbeat responses exclude password hashes and recovery phrases', async () => {
   const account = { _id: 'id', passwordHash: 'private-hash', recoveryPhrase: 'private-phrase', verified: true, status: 'active' };

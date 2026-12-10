@@ -27,15 +27,32 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const input = body.emailOrUsername ?? body.email ?? body.username;
     if (typeof input !== 'string' || !input.trim() || input.length > 254) return res.status(400).json({ success: false, message: 'Enter your registered email or username.' });
     const identifier = input.trim().toLowerCase();
-    if (!['admin', 'learner'].includes(body.role)) return res.status(400).json({ success: false, message: 'Please use the password recovery screen for your account type.' });
+    if (!['admin', 'learner', 'site'].includes(body.role)) return res.status(400).json({ success: false, message: 'Please use the password recovery screen for your account type.' });
     if (!['request', 'complete', undefined].includes(body.action)) return invalidProof(res);
     await connectToDatabase();
     const masterAlias = ['admin', 'admin@mongodbquizlab.com', 'admin@emtvtech.com', 'uzooejims@gmail.com'].includes(identifier);
     const adminFilter = { $or: [{ email: identifier }, { username: identifier }, ...(masterAlias ? [{ username: 'admin' }] : [])] };
-    const role = body.role;
-    const account: any = role === 'admin'
-      ? await Admin.findOne(adminFilter)
-      : await Learner.findOne({ $or: [{ email: identifier }, { username: identifier }] });
+    const learnerFilter = { $or: [{ email: identifier }, { username: identifier }] };
+    let role = body.role;
+    let account: any;
+    if (role === 'site') {
+      // An email code uses the matching learner first. A recovery phrase identifies its own account.
+      account = await Learner.findOne(learnerFilter);
+      role = account ? 'learner' : 'admin';
+      if (!account) account = await Admin.findOne(adminFilter);
+      else if (typeof body.recoveryPhrase === 'string' && body.recoveryPhrase.length <= 128) {
+        const phrase = normalize(body.recoveryPhrase);
+        if (phrase && phrase !== normalize(account.recoveryPhrase || '') && !/^\d+$/.test(phrase)) {
+          const alternate = await Admin.findOne(adminFilter);
+          if (alternate?.recoveryPhrase && normalize(alternate.recoveryPhrase) === phrase) {
+            account = alternate;
+            role = 'admin';
+          }
+        }
+      }
+    } else {
+      account = role === 'admin' ? await Admin.findOne(adminFilter) : await Learner.findOne(learnerFilter);
+    }
     if (!account) return res.status(400).json({ success: false, message: 'We could not verify this account. Check your details or contact the site administrator.' });
     const Model: any = role === 'admin' ? Admin : Learner;
     const target = role + ':' + String(account._id);

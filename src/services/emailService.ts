@@ -338,9 +338,11 @@ export async function sendAdminInvitationEmail(
   recoveryPhrase: string,
   inviterUsername: string = 'Super Admin'
 ): Promise<EmailDispatchResult> {
+  const activationUrl = new URL("/activate", window.location.origin);
+  activationUrl.hash = new URLSearchParams({ code: inviteCode }).toString();
   const subject = `Administrator Invitation: You have been invited as ${role.toUpperCase()} on MongoDB Quiz Lab`;
 
-  const text = `Hello,\n\nYou have been authorized by ${inviterUsername} to join the MongoDB Quiz Lab administrator governance portal as a ${role.toUpperCase()}.\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n🔑 Activation Invitation Code: ${inviteCode}\n🛡️ Auto-Generated Recovery Phrase: ${recoveryPhrase}\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n⚠️ IMPORTANT: Keep your Auto-Generated Recovery Phrase safe. You will need it to verify your identity or recover your administrator account if needed.\n\nTo complete your registration:\n1. Open the MongoDB Quiz Lab Admin Portal.\n2. Click "Accept Admin Invitation Code".\n3. Enter code "${inviteCode}" along with your chosen username and password.\n\nBest regards,\nMongoDB Quiz Lab Administrator Team\nEMTVTech`;
+  const text = `Hello,\n\nYou have been authorized by ${inviterUsername} to join the MongoDB Quiz Lab administrator governance portal as a ${role.toUpperCase()}.\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n🔑 Activation Invitation Code: ${inviteCode}\n🛡️ Auto-Generated Recovery Phrase: ${recoveryPhrase}\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n⚠️ IMPORTANT: Keep your Auto-Generated Recovery Phrase safe. You will need it to verify your identity or recover your administrator account if needed.\n\nTo complete your registration:\nOpen ${activationUrl.href} and choose a username and password. Then use the regular site sign-in.\n\nBest regards,\nMongoDB Quiz Lab Administrator Team\nEMTVTech`;
 
   const html = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 580px; margin: 0 auto; background-color: #0f172a; color: #f8fafc; border: 1px solid #1e293b; border-radius: 16px; overflow: hidden; padding: 28px;">
@@ -365,7 +367,7 @@ export async function sendAdminInvitationEmail(
       </div>
 
       <div style="border-top: 1px solid #334155; padding-top: 16px; font-size: 11px; color: #64748b; line-height: 1.5;">
-        <p style="margin: 0 0 4px 0;">To accept this role: Open the admin portal login screen, select "Accept Admin Invitation", and enter your code.</p>
+        <p style="margin: 0 0 4px 0;"><a style="color: #38bdf8;" href="${activationUrl.href}">Accept your invitation</a> and then sign in using the regular site form.</p>
         <p style="margin: 0;">EMTVTech Governance & Assessment Platform</p>
       </div>
     </div>
