@@ -6,6 +6,7 @@ import { clearLearnerSession, setLearnerSession } from '../_utils/learnerSession
 import { clearAnalyticsSession, setAnalyticsSession } from '../_utils/analyticsSession.js';
 import { acceptsPassword } from '../_utils/passwords.js';
 import { publicError } from '../_utils/errors.js';
+import { signInRetryAfter } from '../_utils/signInCooldown.js';
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Cache-Control', 'no-store');
@@ -26,6 +27,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
     const clean = emailOrUsername.trim().toLowerCase();
     await connectToDatabase();
+    const retryAfter = await signInRetryAfter(req, clean);
+    if (retryAfter) {
+      res.setHeader('Retry-After', String(retryAfter));
+      return res.status(429).json({ success: false, message: 'Too many sign-in attempts. Please wait and try again.' });
+    }
     const identity = { $or: [{ email: clean }, { username: clean }] };
     const [learner, adminMatch] = await Promise.all([Learner.findOne(identity), Admin.findOne(identity)]);
     const masterAliases = ['admin@mongodbquizlab.com', 'admin@emtvtech.com', 'uzooejims@gmail.com'];

@@ -276,14 +276,14 @@ export async function fetchReferralStats(
 export async function loginLearner(
   emailOrUsername: string,
   passwordPlain: string
-): Promise<{ success: boolean; message: string; account?: RegisteredLearnerAccount }> {
+): Promise<{ success: boolean; message: string; account?: RegisteredLearnerAccount; retryAfter?: number }> {
   try {
     const clean = emailOrUsername.trim().toLowerCase();
     const proof = await passwordLoginPayload(passwordPlain);
 
-    // 1. Try Cloud Authentication
     const response = await fetch('/api/auth/login', {
       method: 'POST',
+      signal: AbortSignal.timeout(15000),
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         emailOrUsername: clean,
@@ -292,6 +292,14 @@ export async function loginLearner(
     });
 
     const data = await response.json().catch(() => null);
+    if (response.status === 429) {
+      const retryAfter = Number(response.headers.get('Retry-After'));
+      return {
+        success: false,
+        message: 'Too many sign-in attempts. Please wait and try again.',
+        retryAfter: Number.isInteger(retryAfter) && retryAfter > 0 ? Math.min(retryAfter, 300) : 60
+      };
+    }
 
     if (response.ok && data?.success) {
       if (!data.user) return { success: true, message: 'Signed in.' };

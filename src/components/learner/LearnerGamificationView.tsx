@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { recordSiteShare } from '../../services/siteAnalytics';
 import { StudentProgress, RegisteredLearnerAccount } from '../../types';
 import { GlobalNotificationPopup } from '../common/GlobalNotificationPopup';
@@ -31,6 +31,8 @@ import {
   UserCheck,
   UserPlus,
   LogIn,
+  Eye,
+  EyeOff,
   LogOut,
   Trash2,
   Copy,
@@ -125,6 +127,24 @@ export const LearnerGamificationView: React.FC<LearnerGamificationViewProps> = (
   const [loginPassword, setLoginPassword] = useState('');
   const [loginError, setLoginError] = useState<string | null>(null);
   const [isAuthenticating, setIsAuthenticating] = useState(false);
+  const signInPending = useRef(false);
+  const [showLoginPassword, setShowLoginPassword] = useState(false);
+  const [loginRetryAt, setLoginRetryAt] = useState(0);
+  const [loginSecondsLeft, setLoginSecondsLeft] = useState(0);
+  useEffect(() => {
+    if (!loginRetryAt) return;
+    const tick = () => {
+      const remaining = Math.max(0, Math.ceil((loginRetryAt - Date.now()) / 1000));
+      setLoginSecondsLeft(remaining);
+      if (!remaining) setLoginRetryAt(0);
+    };
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [loginRetryAt]);
+  useEffect(() => {
+    if (!showLoginModal) setShowLoginPassword(false);
+  }, [showLoginModal]);
 
   // Recovery Form State
   const [recoverMode, setRecoverMode] = useState<'email_otp' | 'recovery_phrase'>('email_otp');
@@ -319,14 +339,21 @@ export const LearnerGamificationView: React.FC<LearnerGamificationViewProps> = (
   // Handle Login
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (signInPending.current || Date.now() < loginRetryAt) return;
+    signInPending.current = true;
     setLoginError(null);
-
-    setActiveLoadingTask('Verifying credentials...');
+    setShowLoginPassword(false);
     setIsAuthenticating(true);
-    const res = await loginLearner(loginIdentifier, loginPassword);
-    setIsAuthenticating(false);
-    setActiveLoadingTask(null);
-    if (res.success) {
+    try {
+      const res = await loginLearner(loginIdentifier, loginPassword);
+      if (!res.success) {
+        if (res.retryAfter) {
+          setLoginSecondsLeft(res.retryAfter);
+          setLoginRetryAt(Date.now() + res.retryAfter * 1000);
+        }
+        setLoginError(res.message);
+        return;
+      }
       if (!await onSignedIn()) {
         setLoginError('We could not confirm your session. Please try signing in again.');
         return;
@@ -337,8 +364,9 @@ export const LearnerGamificationView: React.FC<LearnerGamificationViewProps> = (
       setShowRecoverModal(false);
       setLoginIdentifier('');
       setLoginPassword('');
-    } else {
-      setLoginError(res.message);
+    } finally {
+      signInPending.current = false;
+      setIsAuthenticating(false);
     }
   };
 
@@ -1622,9 +1650,11 @@ export const LearnerGamificationView: React.FC<LearnerGamificationViewProps> = (
 
             <form onSubmit={handleLoginSubmit} className="space-y-3.5 text-xs">
               <div>
-                <label className="block text-slate-300 font-semibold mb-1">Email or Username *</label>
+                <label htmlFor="site-sign-in-name" className="block text-slate-300 font-semibold mb-1">Email or Username *</label>
                 <input
+                  id="site-sign-in-name"
                   type="text"
+                  autoComplete="username"
                   placeholder="Enter email or username..."
                   value={loginIdentifier}
                   onChange={(e) => setLoginIdentifier(e.target.value)}
@@ -1635,7 +1665,7 @@ export const LearnerGamificationView: React.FC<LearnerGamificationViewProps> = (
 
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="text-slate-300 font-semibold">Password *</label>
+                  <label htmlFor="site-sign-in-password" className="text-slate-300 font-semibold">Password *</label>
                   <button
                     type="button"
                     onClick={() => {
@@ -1647,14 +1677,27 @@ export const LearnerGamificationView: React.FC<LearnerGamificationViewProps> = (
                     Forgot Password?
                   </button>
                 </div>
-                <input
-                  type="password"
-                  placeholder="Enter password..."
-                  value={loginPassword}
-                  onChange={(e) => setLoginPassword(e.target.value)}
-                  required
-                  className="w-full bg-slate-950 border border-slate-700 text-white rounded-xl p-2.5 focus:border-emerald-500 focus:outline-none"
-                />
+                <div className="relative">
+                  <input
+                    id="site-sign-in-password"
+                    type={showLoginPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    placeholder="Enter password..."
+                    value={loginPassword}
+                    onChange={(e) => setLoginPassword(e.target.value)}
+                    required
+                    className="w-full bg-slate-950 border border-slate-700 text-white rounded-xl p-2.5 pr-12 focus:border-emerald-500 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    aria-label={showLoginPassword ? 'Hide password' : 'Show password'}
+                    aria-controls="site-sign-in-password"
+                    onClick={() => setShowLoginPassword(visible => !visible)}
+                    className="absolute inset-y-0 right-0 flex items-center rounded-r-xl px-3 text-slate-400 hover:text-white focus-visible:outline focus-visible:outline-emerald-400"
+                  >
+                    {showLoginPassword ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
+                  </button>
+                </div>
               </div>
 
               <div className="flex justify-end space-x-2 pt-2 border-t border-slate-800">
@@ -1667,12 +1710,13 @@ export const LearnerGamificationView: React.FC<LearnerGamificationViewProps> = (
                 </button>
                 <ProgressiveButton
                   type="submit"
+                  disabled={loginSecondsLeft > 0}
                   isLoading={isAuthenticating}
                   loadingText="Verifying Credentials..."
                   borderVariant="emerald"
                   className="px-5 py-2 rounded-xl font-bold bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow-md shadow-emerald-500/20 transition-all duration-300 hover:scale-[1.02] active:scale-95 hover:shadow-emerald-500/40"
                 >
-                  Sign In
+                  {loginSecondsLeft > 0 ? `Try again in ${loginSecondsLeft}s` : 'Sign In'}
                 </ProgressiveButton>
               </div>
             </form>

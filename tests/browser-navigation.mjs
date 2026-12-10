@@ -31,7 +31,7 @@ const controls = new WeakMap();
 const instructor = { id: '2123456789abcdef01234567', username: 'sampleinstructor', displayName: 'Sample Instructor', email: 'instructor@example.test', role: 'examiner', status: 'active', permissions: { canManageQuestions: true } };
 async function open({ signedIn = false, savedTab = 'learner-hub', pending = 'REF-OLD', search = '', progressFailure = 0, path = '/', cachedAdmin = false } = {}) {
   const page = await browser.newPage();
-  const control = { progressFailure, progressReads: 0, progressWrites: 0, cookieClears: 0, admin: false, learner: signedIn };
+  const control = { progressFailure, progressReads: 0, progressWrites: 0, cookieClears: 0, loginRequests: 0, admin: false, learner: signedIn };
   controls.set(page, control);
   await page.setRequestInterception(true);
   page.on('request', request => {
@@ -44,6 +44,10 @@ async function open({ signedIn = false, savedTab = 'learner-hub', pending = 'REF
         control.admin = false;
         control.learner = false;
         return request.respond({ status: 204 });
+      }
+      control.loginRequests++;
+      if (control.holdLogin) {
+        return control.holdLogin(request);
       }
       const { emailOrUsername } = JSON.parse(request.postData() || '{}');
       control.admin = emailOrUsername === instructor.email;
@@ -95,6 +99,29 @@ try {
   assert.equal(await passwordFields(page), 0);
   await page.evaluate(() => [...document.querySelectorAll('button')].find(button => button.textContent.includes('Learner Profile')).click());
   assert.equal(await passwordFields(page), 0, 'A pending referral must not reopen the registration modal after cancellation.');
+  await page.close();
+
+  page = await open({ path: '/admin' });
+  const login = controls.get(page);
+  const heldRequest = new Promise(resolve => { login.holdLogin = resolve; });
+  const emailInput = '#site-sign-in-name';
+  const loginPassword = '#site-sign-in-password';
+  const submitButton = 'main form button[type=submit]';
+  await page.type(emailInput, account.email);
+  await page.type(loginPassword, 'synthetic-test-password');
+  await page.click('button[aria-label="Show password"]');
+  assert.equal(await page.$eval(loginPassword, node => node.type), 'text');
+  await page.click('button[aria-label="Hide password"]');
+  assert.equal(await page.$eval(loginPassword, node => node.type), 'password');
+  await page.$eval(loginPassword, node => { node.form.requestSubmit(); node.form.requestSubmit(); });
+  await page.waitForFunction(selector => document.querySelector(selector)?.getAttribute('aria-busy') === 'true' && document.querySelector(selector)?.disabled, {}, submitButton);
+  const request = await heldRequest;
+  assert.equal(login.loginRequests, 1);
+  await request.respond({ status: 429, headers: { 'Retry-After': '3' }, contentType: 'application/json', body: '{"success":false}' });
+  await page.waitForFunction(selector => document.querySelector(selector)?.disabled && document.querySelector(selector)?.textContent.includes('Try again in'), {}, submitButton);
+  await page.$eval(loginPassword, node => node.form.requestSubmit());
+  assert.equal(login.loginRequests, 1);
+  await page.waitForFunction(selector => document.querySelector(selector)?.disabled === false, {}, submitButton);
   await page.close();
 
   page = await open({ signedIn: true, savedTab: 'register', search: '?ref=REF-NEW&tab=register' });
@@ -199,5 +226,5 @@ try {
   assert.equal(await showPortal(page), false, 'Learner sessions can restore from the server cookie without admin access.');
   await page.close();
 
-  console.log('PASS: learner recovery, admin URL/sign-in, examiner visibility, admin refresh and sign-out.');
+  console.log('PASS: learner recovery, shared sign-in, examiner visibility, sign-out, password toggle and cooldown.');
 } finally { await browser.close(); await new Promise(resolve => server.close(resolve)); }

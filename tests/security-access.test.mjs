@@ -93,13 +93,20 @@ test('one sign-in verifies shared-email accounts separately and enforces indepen
     '../_utils/errors.js': { publicError(_res, error) { throw error; } },
     '../_utils/analyticsSession.js': adminCookies, '../_utils/learnerSession.js': learnerCookies
   };
-  const login = load('api/auth/_login.ts', { ...models, '../_utils/passwords.js': load('api/_utils/passwords.ts', {}) }).default;
+  let blockedFor = 0;
+  let verificationCalls = 0;
+  const passwords = load('api/_utils/passwords.ts', {});
+  const login = load('api/auth/_login.ts', {
+    ...models,
+    '../_utils/signInCooldown.js': { signInRetryAfter: async () => blockedFor },
+    '../_utils/passwords.js': { acceptsPassword(...args) { verificationCalls++; return passwords.acceptsPassword(...args); } }
+  }).default;
   const session = load('api/auth/_session.ts', models).default;
   const send = async (handler, req) => {
     const headers = {};
     const res = { ...response(), getHeader: name => headers[name], setHeader: (name, value) => { headers[name] = value; }, end() {} };
     await handler({ headers: {}, ...req }, res);
-    return { ...res, cookies: headers['Set-Cookie'] };
+    return { ...res, headers, cookies: headers['Set-Cookie'] };
   };
   const signIn = (passwordHash, emailOrUsername = email) => send(login, { method: 'POST', body: { emailOrUsername, passwordHash } });
   const cookieHeader = cookies => cookies.map(cookie => cookie.split(';')[0]).join('; ');
@@ -138,9 +145,54 @@ test('one sign-in verifies shared-email accounts separately and enforces indepen
     const logout = await send(login, { method: 'DELETE' });
     assert.equal(logout.code, 204);
     assert.equal(logout.cookies.filter(cookie => cookie.includes('Max-Age=0')).length, 2);
+    const verifiedBefore = verificationCalls;
+    blockedFor = 42;
+    const limited = await signIn(learner.passwordHash);
+    assert.equal(limited.code, 429);
+    assert.equal(limited.headers['Retry-After'], '42');
+    assert.equal(verificationCalls, verifiedBefore);
+    assert.equal(limited.cookies, undefined);
   } finally {
     Date.now = realNow;
   }
+});
+
+test('sign-in cooldown limits concurrent attempts, identifier rotation and source rotation', async () => {
+  process.env.ADMIN_SESSION_SECRET = 'cooldown-test-fixture';
+  const counters = new Map();
+  const { signInRetryAfter } = load('api/_utils/signInCooldown.ts', {
+    'node:crypto': crypto,
+    'node:net': { isIP: () => false },
+    '../_models/SignInAttempt.js': { default: {
+      async updateOne(filter, update, options) {
+        const row = counters.get(filter._id);
+        if (row && row.count < filter.count.$lt) {
+          row.count++;
+          return { matchedCount: 1 };
+        }
+        if (!options?.upsert) return { matchedCount: 0 };
+        if (row) throw Object.assign(new Error('duplicate'), { code: 11000 });
+        counters.set(filter._id, { count: 1, expiresAt: update.$setOnInsert.expiresAt });
+        return { upsertedCount: 1 };
+      }
+    } }
+  });
+  const req = remoteAddress => ({ headers: {}, socket: { remoteAddress } });
+  const start = 300000;
+  const firstSource = req('192.0.2.1');
+  const parallel = await Promise.all(Array.from({ length: 12 }, () => signInRetryAfter(firstSource, 'learner', start)));
+  assert.equal(parallel.filter(value => value === 0).length, 5);
+  assert.ok(parallel.every(value => value === 0 || value === 300));
+  assert.equal(await signInRetryAfter(firstSource, 'learner', start + 299000), 1);
+  for (let i = 0; i < 12; i++) assert.equal(await signInRetryAfter(firstSource, 'learner-' + i, start), 0);
+  assert.equal(await signInRetryAfter(firstSource, 'another-learner', start), 300);
+  assert.equal(await signInRetryAfter(firstSource, 'learner', start + 300000), 0);
+
+  const separateIdentity = 'shared-identifier';
+  for (let i = 1; i <= 25; i++) assert.equal(await signInRetryAfter(req('198.51.100.' + i), separateIdentity, start), 0);
+  assert.equal(await signInRetryAfter(req('198.51.100.26'), separateIdentity, start), 300);
+  assert.equal(await signInRetryAfter(req('198.51.100.26'), 'different-identifier', start), 0);
+  assert.ok([...counters.keys()].every(key => /^[a-f0-9]{64}$/.test(key)));
 });
 
 test('signup codes are delivered out of band, expire, have an attempt limit, and are single-use', async () => {
