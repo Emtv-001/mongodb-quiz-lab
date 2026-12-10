@@ -21,11 +21,20 @@ test('registration is not restored as a persistent destination after refresh or 
   assert.equal(nav.savedNavigationTab('register'), 'dashboard');
   assert.equal(nav.accountTab('register', true), 'learner-hub');
   assert.equal(nav.accountTab('register', false), 'register');
-  for (const tab of ['admin', 'dashboard', 'learner-hub', 'study-notes']) {
+  for (const tab of ['dashboard', 'learner-hub', 'study-notes']) {
     assert.equal(nav.accountTab(tab, true), tab);
     assert.equal(nav.initialTab('', tab, true), tab);
   }
   assert.equal(nav.initialTab('', 'invalid-tab', false), 'dashboard');
+});
+test('the admin URL opens the portal regardless of learner state, and stale tabs do not restore it', () => {
+  assert.equal(nav.initialTab('', 'admin', true), 'dashboard');
+  assert.equal(nav.savedNavigationTab('admin'), 'dashboard');
+  for (const signedIn of [true, false]) {
+    assert.equal(nav.initialTab('', 'practice', signedIn, '/admin'), 'admin');
+    assert.equal(nav.initialTab('?ref=REF-NEW', 'dashboard', signedIn, '/admin/'), 'admin');
+    assert.equal(nav.initialTab('?tab=admin', null, signedIn), 'admin');
+  }
 });
 test('consuming registration intent preserves unrelated query parameters and anchors', () => {
   let replaced;

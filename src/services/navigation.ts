@@ -6,17 +6,22 @@ export function registrationIntent(search: string) {
   const referral = (params.get('ref') || params.get('referral') || '').trim().toUpperCase();
   return { referral, requested: Boolean(referral || params.get('tab') === 'register') };
 }
-export function initialTab(search: string, savedTab: string | null, signedIn: boolean): NavTab {
+export function isAdminEntry(pathname: string, search: string) {
+  return /^\/admin\/?$/.test(pathname) || (pathname === '/' && new URLSearchParams(search).get('tab') === 'admin');
+}
+
+export function initialTab(search: string, savedTab: string | null, signedIn: boolean, pathname = '/'): NavTab {
+  if (isAdminEntry(pathname, search)) return 'admin';
   if (registrationIntent(search).requested) return signedIn ? 'learner-hub' : 'register';
   // Registration is a one-time action, never a saved startup destination.
   if (savedTab === 'register') return signedIn ? 'learner-hub' : 'dashboard';
-  return tabs.has(savedTab as NavTab) ? savedTab as NavTab : 'dashboard';
+  return savedTab !== 'admin' && tabs.has(savedTab as NavTab) ? savedTab as NavTab : 'dashboard';
 }
 export function accountTab(tab: NavTab, signedIn: boolean): NavTab {
   return signedIn && tab === 'register' ? 'learner-hub' : tab;
 }
 export function savedNavigationTab(tab: NavTab): NavTab {
-  return tab === 'register' ? 'dashboard' : tab;
+  return tab === 'register' || tab === 'admin' ? 'dashboard' : tab;
 }
 export function consumeRegistrationLink() {
   const url = new URL(window.location.href);

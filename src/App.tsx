@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { getSiteCustomization, DEFAULT_SITE_CONFIG } from './services/adminService';
 import { MongoTopic, QuizMode, QuizSession } from './types';
 import { createSession } from './services/quizEngine';
@@ -26,10 +26,49 @@ import { EMTVLoader } from './components/common/EMTVLoader';
 import { useAuthHeartbeat } from './hooks/useAuthHeartbeat';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { recordSiteVisit } from './services/siteAnalytics';
-import { registrationIntent, initialTab, accountTab, savedNavigationTab, consumeRegistrationLink } from './services/navigation';
+import { registrationIntent, initialTab, accountTab, savedNavigationTab, consumeRegistrationLink, isAdminEntry } from './services/navigation';
+import type { AdminUser } from './types/admin';
 
 export function App() {
   useAuthHeartbeat();
+  const [adminUser, setAdminUser] = useState<AdminUser | null | undefined>(undefined);
+  const adminCheck = useRef(0);
+  const adminSigningOut = useRef(false);
+  const refreshAdminSession = useCallback(async () => {
+    if (adminSigningOut.current) return null;
+    const check = ++adminCheck.current;
+    const user = await fetch('/api/admin/session', { cache: 'no-store', signal: AbortSignal.timeout(10000) })
+      .then(async response => {
+        if (!response.ok) return null;
+        const { success, user } = await response.json();
+        return success && user?.id ? user as AdminUser : null;
+      }).catch(() => null);
+    if (adminCheck.current !== check) return null;
+    setAdminUser(user);
+    return user;
+  }, []);
+  const signOutAdmin = async () => {
+    adminSigningOut.current = true;
+    adminCheck.current++;
+    try {
+      const response = await fetch('/api/admin/session', { method: 'DELETE', signal: AbortSignal.timeout(10000) });
+      if (!response.ok) throw new Error('Could not end the admin session. Please try again.');
+      setAdminUser(null);
+    } finally {
+      adminSigningOut.current = false;
+    }
+  };
+  const hasAdminSession = Boolean(adminUser);
+  useEffect(() => { void refreshAdminSession(); }, [refreshAdminSession]);
+  useEffect(() => {
+    const refresh = () => { void refreshAdminSession(); };
+    window.addEventListener('focus', refresh);
+    const interval = hasAdminSession ? window.setInterval(refresh, 30000) : undefined;
+    return () => {
+      window.removeEventListener('focus', refresh);
+      if (interval !== undefined) window.clearInterval(interval);
+    };
+  }, [hasAdminSession, refreshAdminSession]);
   useEffect(recordSiteVisit, []);
   const [globalSiteConfig, setGlobalSiteConfig] = useState(DEFAULT_SITE_CONFIG);
 
@@ -66,8 +105,18 @@ export function App() {
   const [appLoadingMessage, setAppLoadingMessage] = useState('Synthesizing AI Questions...');
 
   const [currentTab, setCurrentTab] = useState<NavTab>(() => initialTab(
-    window.location.search, localStorage.getItem('mongo_quiz_last_tab'), Boolean(getActiveLearnerId())
+    window.location.search, localStorage.getItem('mongo_quiz_last_tab'), Boolean(getActiveLearnerId()), window.location.pathname
   ));
+
+  useEffect(() => {
+    const onHistory = () => {
+      const adminEntry = isAdminEntry(window.location.pathname, window.location.search);
+      setCurrentTab(previous => adminEntry ? 'admin' : previous === 'admin' ? 'dashboard' : previous);
+      if (adminEntry) void refreshAdminSession();
+    };
+    window.addEventListener('popstate', onHistory);
+    return () => window.removeEventListener('popstate', onHistory);
+  }, [refreshAdminSession]);
 
 
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
@@ -203,6 +252,15 @@ export function App() {
 
   const handleSelectTab = (requestedTab: NavTab) => {
     const tab = accountTab(requestedTab, Boolean(getActiveLearnerId()));
+    if (tab === 'admin') {
+      if (!isAdminEntry(window.location.pathname, window.location.search)) window.history.pushState(null, '', '/admin');
+      setCurrentTab('admin');
+      void refreshAdminSession();
+      return;
+    }
+    if (tab !== 'datasets' && isAdminEntry(window.location.pathname, window.location.search)) {
+      window.history.pushState(null, '', '/');
+    }
     consumeRegistrationLink();
     if (tab === 'practice') {
       handleStartQuiz('practice');
@@ -357,9 +415,6 @@ export function App() {
       case 'feedback':
         return <LearnerFeedbackView />;
 
-      case 'admin':
-        return <AdminView />;
-
       default:
         return (
           <Dashboard
@@ -384,7 +439,7 @@ export function App() {
               MAINTENANCE MODE ACTIVE: Platform upgrades are currently in progress. Quiz sessions and live leaderboard scoring are temporarily paused.
             </span>
           </div>
-          {currentTab === 'admin' ? (
+          {hasAdminSession && currentTab === 'admin' ? (
             <span className="text-[10px] bg-slate-900 text-amber-300 px-2.5 py-0.5 rounded-full font-mono font-bold">
               Admin Access
             </span>
@@ -416,6 +471,7 @@ export function App() {
       <div className="flex-1 flex max-w-7xl w-full mx-auto min-w-0 min-h-0 overflow-hidden">
         {/* Responsive Sidebar */}
         <Sidebar
+          showAdminPortal={hasAdminSession}
           currentTab={currentTab}
           onSelectTab={handleSelectTab}
           isOpen={isSidebarOpen}
@@ -425,7 +481,10 @@ export function App() {
         {/* Content View Area */}
         <main ref={mainContentRef} className="flex-1 h-full overflow-y-auto overscroll-contain touch-pan-y p-4 sm:p-6 lg:p-8 min-w-0 w-full max-w-full">
           <ErrorBoundary fallbackName="Main View">
-            {progressReady ? renderContent() : databaseError ? (
+            {currentTab === 'admin' ? (
+              adminUser === undefined ? <p role="status">Checking your instructor session…</p> :
+                <AdminView currentUser={adminUser} onSignedIn={refreshAdminSession} onSignOut={signOutAdmin} />
+            ) : progressReady ? renderContent() : databaseError ? (
               <section role="alert" className="mx-auto mt-8 max-w-xl rounded-2xl border border-slate-700 bg-slate-900 p-6 sm:p-8">
                 <h1 className="text-xl font-bold text-white">{signInRequired ? 'Please sign in again' : 'Your saved progress could not load'}</h1>
                 <p className="mt-3 text-slate-300">{databaseError}</p>

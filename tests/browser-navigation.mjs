@@ -28,9 +28,10 @@ await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const base = 'http://127.0.0.1:' + server.address().port;
 const browser = await puppeteer.launch({ headless: true, args: ['--no-proxy-server'], executablePath: process.env.TEST_BROWSER_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe' });
 const controls = new WeakMap();
-async function open({ signedIn = false, savedTab = 'learner-hub', pending = 'REF-OLD', search = '', progressFailure = 0 } = {}) {
+const instructor = { id: '2123456789abcdef01234567', username: 'sampleinstructor', displayName: 'Sample Instructor', email: 'instructor@example.test', role: 'examiner', status: 'active', permissions: { canManageQuestions: true } };
+async function open({ signedIn = false, savedTab = 'learner-hub', pending = 'REF-OLD', search = '', progressFailure = 0, path = '/', cachedAdmin = false } = {}) {
   const page = await browser.newPage();
-  const control = { progressFailure, progressReads: 0, progressWrites: 0, cookieClears: 0 };
+  const control = { progressFailure, progressReads: 0, progressWrites: 0, cookieClears: 0, admin: false };
   controls.set(page, control);
   await page.setRequestInterception(true);
   page.on('request', request => {
@@ -38,6 +39,15 @@ async function open({ signedIn = false, savedTab = 'learner-hub', pending = 'REF
     if (url.origin !== base) return request.abort();
     if (!url.pathname.startsWith('/api/')) return request.continue();
     let data = { success: true };
+    if (url.pathname === '/api/admin/auth/login') { control.admin = true; data.user = instructor; }
+    if (url.pathname === '/api/admin/session') {
+      if (request.method() === 'DELETE') {
+        control.admin = false;
+        return request.respond({ status: 204 });
+      }
+      if (!control.admin) return request.respond({ status: 401, contentType: 'application/json', body: '{"success":false}' });
+      data.user = instructor;
+    }
     if (url.pathname === '/api/config') data.config = {};
     if (url.pathname === '/api/questions') data.questions = [];
     if (url.pathname === '/api/auth/login') { data.user = account; control.progressFailure = 0; }
@@ -54,18 +64,19 @@ async function open({ signedIn = false, savedTab = 'learner-hub', pending = 'REF
     if (url.pathname === '/api/auth/referrals') Object.assign(data, { referrals: [], referralCode: 'REF-SAMPLE' });
     return request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(data) });
   });
-  await page.evaluateOnNewDocument(({ signedIn, savedTab, pending, account }) => {
+  await page.evaluateOnNewDocument(({ signedIn, savedTab, pending, account, cachedAdmin, instructor }) => {
     if (sessionStorage.getItem('__test_initialized')) return;
     localStorage.clear(); sessionStorage.clear();
     sessionStorage.setItem('__test_initialized', 'yes');
     localStorage.setItem('mongo_quiz_last_tab', savedTab);
     if (pending) localStorage.setItem('mongo_quiz_pending_referral_code', pending);
+    if (cachedAdmin) sessionStorage.setItem('mongo_quiz_logged_admin_user', JSON.stringify(instructor));
     if (signedIn) {
       localStorage.setItem('mongo_quiz_learner_accounts_directory_v2', JSON.stringify({ [account.id]: account }));
       sessionStorage.setItem('mongo_quiz_active_learner_session_v2', account.id);
     }
-  }, { signedIn, savedTab, pending, account });
-  await page.goto(base + '/' + search, { waitUntil: 'networkidle0' });
+  }, { signedIn, savedTab, pending, account, cachedAdmin, instructor });
+  await page.goto(base + path + search, { waitUntil: 'networkidle0' });
   await page.waitForSelector('main');
   return page;
 }
@@ -141,5 +152,30 @@ try {
   assert.equal(await passwordFields(page), 0, 'A temporary failure must preserve the signed-in account.');
   await page.close();
 
-  console.log('PASS: registration/refresh, password hashing, expired-session sign-in, and temporary-error retry.');
+  const showPortal = page => page.$$eval('button', nodes => nodes.some(button => button.textContent.includes('Instructor Portal')));
+  page = await open({ savedTab: 'admin', cachedAdmin: true });
+  assert.equal(await showPortal(page), false, 'A cached admin must not reveal the tab.');
+  assert.equal(await passwordFields(page), 0, 'A stale admin tab must not replace the guest dashboard.');
+  await page.close();
+
+  page = await open({ signedIn: true, progressFailure: 401, path: '/admin' });
+  assert.equal(await showPortal(page), false, 'Learner sign-in must not reveal the admin tab.');
+  const passwordInput = 'main input[type=password]';
+  await page.waitForSelector(passwordInput);
+  await page.$eval(passwordInput, node => node.form.querySelector('input[type=text]').focus());
+  await page.keyboard.type(instructor.email);
+  await page.type(passwordInput, 'synthetic-admin-test-password');
+  await page.$eval(passwordInput, node => node.form.requestSubmit());
+  await page.waitForFunction(() => document.querySelector('main')?.textContent.includes('Sample Instructor'));
+  assert.equal(await showPortal(page), true, 'The examiner role must see the admin tab after server confirmation.');
+  await page.reload({ waitUntil: 'networkidle0' });
+  await page.waitForFunction(() => document.querySelector('main')?.textContent.includes('Sample Instructor'));
+  await page.evaluate(() => [...document.querySelectorAll('main button')].find(button => button.textContent.includes('Lock & Logout')).click());
+  await page.waitForSelector(passwordInput);
+  assert.equal(await showPortal(page), false, 'Signing out must hide the admin tab.');
+  await page.reload({ waitUntil: 'networkidle0' });
+  assert.equal(await passwordFields(page), 1, 'The direct URL must show sign-in after logout.');
+  await page.close();
+
+  console.log('PASS: learner recovery, admin URL/sign-in, examiner visibility, admin refresh and sign-out.');
 } finally { await browser.close(); await new Promise(resolve => server.close(resolve)); }

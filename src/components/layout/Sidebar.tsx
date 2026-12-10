@@ -38,6 +38,7 @@ export type NavTab =
   | 'admin';
 
 interface SidebarProps {
+  showAdminPortal: boolean;
   currentTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
   isOpen: boolean;
@@ -45,6 +46,7 @@ interface SidebarProps {
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
+  showAdminPortal,
   currentTab,
   onSelectTab,
   isOpen,
@@ -89,7 +91,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   // Filter based on admin enabled tabs configuration
   const navItems = rawNavItems.filter(item => {
-    if (item.id === 'admin' || item.id === 'dashboard') return true; // always show admin and dashboard
+    if (item.id === 'admin') return showAdminPortal;
+    if (item.id === 'dashboard') return true;
     return siteConfig.enabledTabs[item.id] !== false;
   });
 

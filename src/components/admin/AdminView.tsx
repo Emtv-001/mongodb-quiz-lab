@@ -12,7 +12,6 @@ import {
   completePasswordReset,
   resetAdminPasswordWithRecoveryPhrase,
   acceptAdminInvitation,
-  getFreshAdminUser,
   getDeletionStatements,
   deleteSubAdmin,
   isMasterAccount
@@ -24,7 +23,6 @@ import { AdminUserTracker } from './AdminUserTracker';
 import { AdminManagementRBAC } from './AdminManagementRBAC';
 import { AdminShareHub } from './AdminShareHub';
 import { AdminSiteAnalytics } from './AdminSiteAnalytics';
-import { analyticsUrl } from '../../services/siteAnalytics';
 import { AdminSecuritySettings } from './AdminSecuritySettings';
 import { AdminBroadcasts } from './AdminBroadcasts';
 import { AdminFeedbackView } from './AdminFeedbackView';
@@ -82,23 +80,13 @@ type AdminTab =
   | 'statements'
   | 'broadcasts';
 
-export const AdminView: React.FC = () => {
-  const [currentUser, setCurrentUser] = useState<AdminUser | null>(() => {
-    const raw = sessionStorage.getItem('mongo_quiz_logged_admin_user');
-    if (!raw) return null;
-    try {
-      const cached: AdminUser = JSON.parse(raw);
-      const fresh = getFreshAdminUser(cached.id);
-      if (!fresh || fresh.status !== 'active') {
-        sessionStorage.removeItem('mongo_quiz_logged_admin_user');
-        return null;
-      }
-      return fresh;
-    } catch {
-      return null;
-    }
-  });
+interface AdminViewProps {
+  currentUser: AdminUser | null;
+  onSignedIn: () => Promise<AdminUser | null>;
+  onSignOut: () => Promise<void>;
+}
 
+export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onSignedIn, onSignOut }) => {
   const [usernameOrEmail, setUsernameOrEmail] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
@@ -110,31 +98,6 @@ export const AdminView: React.FC = () => {
   useEffect(() => {
     localStorage.setItem('mongo_quiz_admin_last_tab', currentAdminTab);
   }, [currentAdminTab]);
-
-  // Keep the session in sync with the stored admin record (role/permission/status changes)
-  useEffect(() => {
-    if (!currentUser) return;
-    const sync = () => {
-      const fresh = getFreshAdminUser(currentUser.id);
-      if (!fresh || fresh.status !== 'active') {
-        sessionStorage.removeItem('mongo_quiz_logged_admin_user');
-        setCurrentUser(null);
-        setAuthError(!fresh ? 'Your administrator account has been removed.' : 'Your administrator account has been suspended.');
-        return;
-      }
-      if (JSON.stringify(fresh) !== JSON.stringify(currentUser)) {
-        sessionStorage.setItem('mongo_quiz_logged_admin_user', JSON.stringify(fresh));
-        setCurrentUser(fresh);
-      }
-    };
-    sync();
-    const interval = setInterval(sync, 5000);
-    window.addEventListener('storage', sync);
-    return () => {
-      clearInterval(interval);
-      window.removeEventListener('storage', sync);
-    };
-  }, [currentUser, currentAdminTab]);
 
   const TAB_PERMISSIONS: Partial<Record<AdminTab, keyof AdminUser['permissions']>> = {
     branding: 'canEditBranding',
@@ -275,38 +238,31 @@ export const AdminView: React.FC = () => {
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    setActiveLoadingTask('Authenticating super admin credentials...');
-    const res = await authenticateAdminUser(usernameOrEmail, passwordInput);
-    setActiveLoadingTask(null);
-    if (res.success && res.user) {
-      setCurrentUser(res.user);
-      sessionStorage.setItem('mongo_quiz_logged_admin_user', JSON.stringify(res.user));
-      setAuthError(null);
-      setPasswordInput('');
-
-      if (res.user.id === 'admin_master_1') {
-        const feedbacks = await getFeedbackEntries();
-        const statements = await getDeletionStatements();
-        const newFB = Math.max(0, feedbacks.length - Number(localStorage.getItem('mongo_quiz_last_seen_feedback_count') || '0'));
-        const newStatements = Math.max(0, statements.length - Number(localStorage.getItem('mongo_quiz_last_seen_statements_count') || '0'));
-
-        let msg = `Welcome back, ${res.user.displayName}!`;
-        if (newFB > 0 || newStatements > 0) {
-          msg += `\n\nNotifications:`;
-          if (newFB > 0) msg += `\n- ${newFB} new Learner Feedback/Complaints`;
-          if (newStatements > 0) msg += `\n- ${newStatements} new Account Deletion Statements`;
-        }
-        window.alert(msg);
+    setAuthError(null);
+    setActiveLoadingTask("Signing in to the instructor portal…");
+    try {
+      const result = await authenticateAdminUser(usernameOrEmail, passwordInput);
+      if (!result.success) {
+        setAuthError(result.error || "Invalid email, username, or password.");
+        return;
       }
-    } else {
-      setAuthError(res.error || 'Invalid credentials. Please verify and try again.');
+      if (!await onSignedIn()) {
+        setAuthError("We could not confirm your instructor session. Check that cookies are enabled and try again.");
+        return;
+      }
+      setPasswordInput("");
+    } finally {
+      setActiveLoadingTask(null);
     }
   };
 
-  const handleLogout = () => {
-    void fetch(analyticsUrl, { method: 'DELETE' }).catch(() => {});
-    setCurrentUser(null);
-    sessionStorage.removeItem('mongo_quiz_logged_admin_user');
+  const handleLogout = async () => {
+    try {
+      await onSignOut();
+      setAuthError(null);
+    } catch {
+      setAuthError("We could not sign you out. Check your connection and try again.");
+    }
   };
 
   const handleSelfDelete = async () => {
@@ -414,9 +370,7 @@ export const AdminView: React.FC = () => {
         recoveryPhrase: res.recoveryPhrase,
         role: res.assignedRole
       });
-      // We do not auto login right away. The user must copy the recovery phrase.
-      // We will provide a button in the UI to proceed to login.
-      sessionStorage.setItem('mongo_quiz_logged_admin_user_pending', JSON.stringify(res.user));
+      setUsernameOrEmail(res.user.username);
     } else {
       setInviteMsg({ text: res.message, isError: true });
     }
@@ -932,17 +886,11 @@ export const AdminView: React.FC = () => {
 
                   <button
                     onClick={() => {
-                      const pendingUserStr = sessionStorage.getItem('mongo_quiz_logged_admin_user_pending');
-                      if (pendingUserStr) {
-                        sessionStorage.setItem('mongo_quiz_logged_admin_user', pendingUserStr);
-                        sessionStorage.removeItem('mongo_quiz_logged_admin_user_pending');
-                        setCurrentUser(JSON.parse(pendingUserStr));
-                        setShowLoginInviteModal(false);
-                      }
+                      setShowLoginInviteModal(false);
                     }}
                     className="w-full py-3 rounded-xl font-bold bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow-md transition-all transition-all duration-300 hover:scale-[1.02] active:scale-95 hover:shadow-emerald-500/40 relative overflow-hidden"
                   >
-                    I have saved my recovery phrase. Continue to Dashboard.
+                    I have saved my recovery phrase. Continue to sign in.
                   </button>
                 </div>
               )}
@@ -1107,6 +1055,7 @@ export const AdminView: React.FC = () => {
         </div>
       </div>
 
+      {authError && <p role="alert" className="text-sm text-red-400">{authError}</p>}
       {/* Admin Module Tabs Switcher */}
       <div className="sticky top-0 z-30 bg-slate-950/95 backdrop-blur-md py-2.5 border-b border-slate-800 -mx-2 sm:-mx-4 px-2 sm:px-4 flex items-center space-x-2 overflow-x-auto scrollbar-none shadow-md overscroll-contain touch-pan-x">
         {adminNavTabs.map((tab) => {
