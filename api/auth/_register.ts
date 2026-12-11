@@ -11,6 +11,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(405).json({ success: false, message: 'Method Not Allowed' });
   }
 
+  let phase = 'validate-request';
   try {
     if (req.headers?.['sec-fetch-site'] === 'cross-site') return res.status(403).json({ success: false, message: 'Request denied.' });
     const { action, email, username, displayName, passwordHash, otpCode, referralCode: inputRefCode } = req.body ?? {};
@@ -18,28 +19,38 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (cleanEmail.length > 254 || !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(cleanEmail)) {
       return res.status(400).json({ success: false, message: 'Enter a valid email address.' });
     }
+    phase = 'check-email';
     await connectToDatabase();
     if (await registrationEmailExists(cleanEmail)) {
       return res.status(409).json({ success: false, message: 'This email or a similar address is already registered. Sign in or use a different email.' });
     }
-    if (action === 'request') return await requestRegistrationCode(cleanEmail, res);
+    if (action === 'request') {
+      // A known index or storage setup failure should not lead to a verification email.
+      phase = 'prepare-learner-storage';
+      await Learner.init();
+      phase = 'send-code';
+      return await requestRegistrationCode(cleanEmail, res);
+    }
     const cleanUsername = typeof username === 'string' ? username.toLowerCase().trim() : '';
     if (!/^[a-z0-9_]{3,40}$/.test(cleanUsername) || typeof passwordHash !== 'string' || !/^[a-f0-9]{64}$/.test(passwordHash) ||
         req.body.passwordVersion !== 'sha256-v2' || (displayName !== undefined && (typeof displayName !== 'string' || displayName.length > 100))) {
       return res.status(400).json({ success: false, message: 'Invalid registration details.' });
     }
+    phase = 'check-learner-identity';
+    const existingUser = await Learner.findOne({
+      $or: [{ email: cleanEmail }, { username: cleanUsername }]
+    });
+    if (existingUser) {
+      return res.status(400).json({ success: false, message: 'Email or username already exists' });
+    }
+
+    phase = 'prepare-learner-storage';
+    await Learner.init();
+    phase = 'verify-code';
     if (!await consumeRegistrationCode(cleanEmail, otpCode)) {
       return res.status(400).json({ success: false, message: 'The verification code is invalid or expired. Request a new code if needed.' });
     }
     const recoveryPhrase = newRecoveryPhrase();
-
-    const existingUser = await Learner.findOne({ 
-      $or: [{ email: cleanEmail }, { username: cleanUsername }] 
-    });
-
-    if (existingUser) {
-      return res.status(400).json({ success: false, message: 'Email or username already exists' });
-    }
 
     // Generate unique referral code for this new learner
     const prefix = cleanUsername.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5) || 'USER';
@@ -51,6 +62,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     let bonusXpForNewUser = 0;
 
     // Check referral code if provided
+    phase = 'lookup-referral';
     if (inputRefCode && typeof inputRefCode === 'string' && inputRefCode.trim()) {
       const cleanInputRef = inputRefCode.trim().toUpperCase();
       const referrerUser = await Learner.findOne({
@@ -91,7 +103,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const totalCoins = baseCoins + bonusCoinsForNewUser;
     const totalXp = baseXp + bonusXpForNewUser;
 
-    await Learner.init();
+    phase = 'save-learner';
     const newUser = await Learner.create({
       email: cleanEmail,
       registrationEmailKey: registrationEmailIdentity(cleanEmail).key,
@@ -111,6 +123,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       referrals: []
     });
 
+    phase = 'create-learner-session';
     setLearnerSession(res, String(newUser._id), newUser.passwordHash);
     return res.status(200).json({
       success: true,
@@ -120,8 +133,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       bonusCoins: bonusCoinsForNewUser,
       bonusXp: bonusXpForNewUser
     });
-  } catch (error: any) {
-
-    return publicError(res, error);
+  } catch (error: unknown) {
+    return publicError(res, error, { operation: 'register-learner', phase });
   }
 }

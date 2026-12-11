@@ -30,7 +30,7 @@ test('registration rejects reserved addresses and Gmail families before requesti
   let sent = 0;
   const signup = load('api/auth/_register.ts', {
     '../_utils/errors.js': serverErrors, '../_utils/db.js': { default: async () => {} },
-    '../_models/Learner.js': { default: {} }, '../_utils/learnerSession.js': {},
+    '../_models/Learner.js': { default: { init: async () => {} } }, '../_utils/learnerSession.js': {},
     '../_utils/registrationEmail.js': handle,
     '../_utils/registrationOtp.js': { requestRegistrationCode: async (_email, res) => { sent++; return res.status(200).json({ success: true }); } }
   }).default;
@@ -360,7 +360,7 @@ test('signup codes are delivered out of band, expire, have an attempt limit, and
     'node:crypto': crypto,
     '../send-email.js': { deliverEmail: async (body, res) => {
       code = body.text.match(/\b\d{6}\b/)[0];
-      res.json({ success: true });
+      res.status(200).json({ success: true });
     } },
     '../_models/PasswordReset.js': { default: {
       async findOneAndUpdate(filter, update) {
@@ -442,4 +442,33 @@ test('promotion search is owner-only and excludes existing instructors', async (
     id: eligible._id, username: eligible.username, displayName: eligible.displayName, email: eligible.email
   }]);
   assert.deepEqual((await search('sample.')).body.learners, []);
+});
+
+test('signup checks storage readiness before sending or consuming a verification code', async () => {
+  let codesSent = 0;
+  let codesConsumed = 0;
+  let failureContext;
+  const signup = load('api/auth/_register.ts', {
+    '../_utils/errors.js': { publicError(res, _error, context) { failureContext = context; return res.status(500); } },
+    '../_utils/db.js': { default: async () => {} },
+    '../_models/Learner.js': { default: {
+      findOne: async () => null,
+      init: async () => { throw Object.assign(new Error('storage initialization failed'), { code: 85 }); }
+    } },
+    '../_utils/learnerSession.js': {},
+    '../_utils/registrationEmail.js': { registrationEmailExists: async () => false },
+    '../_utils/registrationOtp.js': {
+      requestRegistrationCode: async () => { codesSent++; },
+      consumeRegistrationCode: async () => { codesConsumed++; }
+    }
+  }).default;
+  for (const action of ['request', 'verify']) {
+    const res = response();
+    await signup({ method: 'POST', body: { action, email: 'test@example.test', username: 'newtest',
+      passwordHash: 'a'.repeat(64), passwordVersion: 'sha256-v2', otpCode: '123456' } }, res);
+    assert.equal(res.code, 500);
+    assert.deepEqual(failureContext, { operation: 'register-learner', phase: 'prepare-learner-storage' });
+  }
+  assert.equal(codesSent, 0);
+  assert.equal(codesConsumed, 0);
 });

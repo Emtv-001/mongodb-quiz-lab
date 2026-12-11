@@ -24,7 +24,7 @@ export async function requestRegistrationCode(email: string, res: VercelResponse
   }
   let delivered = false;
   await deliverEmail({ to: email, subject: 'MongoDB Quiz Lab registration code', text: 'Your registration code is ' + code + '. It expires in five minutes.' },
-    { status() { return this; }, json(data: { success?: boolean }) { delivered = data.success === true; } } as VercelResponse);
+    { status: () => ({ json(data) { delivered = data.success === true; } }) });
   if (!delivered) {
     await PasswordReset.deleteOne({ _id: id, codeHash });
     return res.status(503).json({ success: false, message: 'The verification email could not be sent. Please try again.' });

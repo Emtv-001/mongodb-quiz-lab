@@ -15,7 +15,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 }
 
-export async function deliverEmail(body: VercelRequest['body'], res: VercelResponse) {
+export async function deliverEmail(body: VercelRequest['body'], res: { status(code: number): { json(data: { success: boolean; [field: string]: unknown }): unknown } }) {
   const {
     to,
     subject,
