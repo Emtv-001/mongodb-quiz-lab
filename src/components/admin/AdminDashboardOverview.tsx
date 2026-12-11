@@ -24,14 +24,15 @@ import { loadProgress } from '../../services/storage';
 import type { AdminUser } from '../../types/admin';
 
 interface AdminDashboardOverviewProps {
+  canNavigate: (tab: string) => boolean;
   onNavigateTab: (tab: string) => void;
 }
 
-export const AdminDashboardOverview: React.FC<AdminDashboardOverviewProps> = ({ onNavigateTab }) => {
-  const learners = getRealtimeLearnerProfiles();
+export const AdminDashboardOverview: React.FC<AdminDashboardOverviewProps> = ({ onNavigateTab, canNavigate }) => {
+  const learners = canNavigate('users') ? getRealtimeLearnerProfiles() : [];
   const [admins, setAdmins] = useState<AdminUser[]>([]);
   const databases = getDatabaseCollections();
-  const logs = getAuditLogs().slice(0, 6);
+  const logs = canNavigate('security') ? getAuditLogs().slice(0, 6) : [];
   const progress = loadProgress();
   const [siteConfig, setSiteConfig] = useState(DEFAULT_SITE_CONFIG);
 
@@ -76,27 +77,27 @@ export const AdminDashboardOverview: React.FC<AdminDashboardOverviewProps> = ({ 
 
         {/* Shortcut Action Buttons */}
         <div className="flex flex-wrap gap-2">
-          <button
+          {canNavigate('branding') && <button
             onClick={() => onNavigateTab('branding')}
             className="flex items-center space-x-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors"
           >
             <Sliders className="w-3.5 h-3.5 text-emerald-400" />
             <span>Site Logo & Tabs</span>
-          </button>
-          <button
+          </button>}
+          {canNavigate('databases') && <button
             onClick={() => onNavigateTab('databases')}
             className="flex items-center space-x-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors"
           >
             <Database className="w-3.5 h-3.5 text-blue-400" />
             <span>Manage DBs</span>
-          </button>
-          <button
+          </button>}
+          {canNavigate('share') && <button
             onClick={() => onNavigateTab('share')}
             className="flex items-center space-x-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow-md shadow-emerald-500/20 transition-all"
           >
             <Share2 className="w-3.5 h-3.5" />
             <span>Share Data</span>
-          </button>
+          </button>}
         </div>
       </div>
 

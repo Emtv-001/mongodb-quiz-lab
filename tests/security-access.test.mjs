@@ -65,7 +65,7 @@ test('only the super admin can promote a learner and persisted changes replace r
         return { username: 'owner', role: 'super-admin' };
       }
     },
-    '../_models/Learner.js': { default: { findOne: () => chain(learner) } },
+    '../_models/Learner.js': { default: { findById: async id => id === learner._id ? learner : null } },
     '../_models/Admin.js': { default: {
       findOne: () => chain(instructor),
       findById: async () => instructor,
@@ -82,7 +82,7 @@ test('only the super admin can promote a learner and persisted changes replace r
     await handler({ method, body }, res);
     return res;
   };
-  const request = { identifier: learner.email, role: 'sub-admin' };
+  const request = { learnerId: learner._id, role: 'sub-admin' };
   assert.equal((await send('POST', request)).code, 403);
   allowed = true;
   const promoted = await send('POST', request);
@@ -165,10 +165,11 @@ test('admin authorization requires an active signed session and the right role',
   process.env.ADMIN_SESSION_SECRET = 'access-check-fixture';
   const session = load('api/_utils/analyticsSession.ts', { 'node:crypto': crypto, './sessionCookie.js': load('api/_utils/sessionCookie.ts', {}) });
   const id = '0123456789abcdef01234567';
-  const account = { status: 'active', role: 'moderator', username: 'fixture', permissions: { canViewLearnerData: true }, passwordHash: 'fixture-hash' };
+  const account = { status: 'active', role: 'sub-admin', username: 'fixture', permissions: { canViewLearnerData: true, canEditBranding: true }, passwordHash: 'fixture-hash' };
   let connectionCount = 0;
   const { requireAdmin } = load('api/_utils/adminAccess.ts', {
     './analyticsSession.js': session,
+    './adminRoles.js': load('api/_utils/adminRoles.ts', {}),
     './db.js': { default: async () => { connectionCount++; } },
     '../_models/Learner.js': { default: {} },
     '../_models/Admin.js': { default: { findById: () => ({ select: () => ({ lean: async () => account }) }) } }
@@ -190,6 +191,12 @@ test('admin authorization requires an active signed session and the right role',
   session.setAnalyticsSession({ setHeader(_name, value) { cookie = value.split(';')[0]; } }, id, account.passwordHash);
   const req = { headers: { cookie } };
   assert.equal((await requireAdmin(req, response(), 'canViewLearnerData')).username, 'fixture');
+  for (const [role, permission] of [['sub-admin', 'canEditBranding'], ['examiner', 'canEditBranding'], ['moderator', 'canManageQuestions']]) {
+    account.role = role;
+    const staleGrant = response();
+    await requireAdmin(req, staleGrant, permission);
+    assert.equal(staleGrant.code, 403);
+  }
   const forbidden = response();
   await requireAdmin(req, forbidden, 'super-admin');
   assert.equal(forbidden.code, 403);
@@ -243,7 +250,7 @@ test('one sign-in verifies shared-email accounts separately and enforces indepen
     '../_utils/signInCooldown.js': { signInRetryAfter: async () => blockedFor },
     '../_utils/passwords.js': { acceptsPassword(...args) { verificationCalls++; return passwords.acceptsPassword(...args); } }
   }).default;
-  const adminAccess = load('api/_utils/adminAccess.ts', { ...models, './analyticsSession.js': adminCookies, './db.js': models['../_utils/db.js'] });
+  const adminAccess = load('api/_utils/adminAccess.ts', { ...models, './analyticsSession.js': adminCookies, './db.js': models['../_utils/db.js'], './adminRoles.js': load('api/_utils/adminRoles.ts', {}) });
   const session = load('api/auth/_session.ts', { ...models, '../_utils/adminAccess.js': adminAccess }).default;
   const send = async (handler, req) => {
     const headers = {};
@@ -392,4 +399,47 @@ test('signup codes are delivered out of band, expire, have an attempt limit, and
   await requestRegistrationCode(email, response());
   current.expiresAt = new Date(0);
   assert.equal(await consumeRegistrationCode(email, code), false);
+});
+
+test('promotion search is owner-only and excludes existing instructors', async () => {
+  const existing = { _id: '1'.repeat(24), username: 'samplea', email: 'a@example.test', displayName: 'Already instructor' };
+  const eligible = { _id: '2'.repeat(24), username: 'sample', email: 'sample@example.test', displayName: 'Eligible learner', passwordHash: 'private' };
+  let canSearch = false;
+  let reads = 0;
+  const rows = value => ({
+    select() { return this; }, sort() { return this; }, limit() { return this; },
+    collation() { return this; }, lean: async () => value
+  });
+  const handler = load('api/admin/_admins.ts', {
+    '../_utils/errors.js': serverErrors,
+    '../_utils/adminRoles.js': load('api/_utils/adminRoles.ts', {}),
+    '../_utils/adminAccess.js': { async requireAdmin(_req, res, permission) {
+      assert.equal(permission, 'super-admin');
+      if (!canSearch) { res.status(403); return null; }
+      return { username: 'fixture' };
+    } },
+    '../_models/Learner.js': { default: { find({ $or, verified }) {
+      reads++;
+      assert.deepEqual(verified, { $ne: false });
+      const needle = $or[0].email;
+      if (needle === 'sample') return rows([eligible]);
+      if (String(needle) === '/^sample/') return rows([existing, eligible]);
+      assert.equal(String(needle), needle instanceof RegExp ? '/^sample\\./' : 'sample.');
+      return rows([]);
+    } } },
+    '../_models/Admin.js': { default: { find: () => rows([{ learnerId: existing._id }]) } }
+  }).default;
+  const search = async learnerSearch => {
+    const res = response();
+    await handler({ method: 'GET', query: { learnerSearch } }, res);
+    return res;
+  };
+  assert.equal((await search('sample')).code, 403);
+  assert.equal(reads, 0);
+  canSearch = true;
+  assert.equal((await search('s')).code, 400);
+  assert.deepEqual((await search(' SAMPLE ')).body.learners, [{
+    id: eligible._id, username: eligible.username, displayName: eligible.displayName, email: eligible.email
+  }]);
+  assert.deepEqual((await search('sample.')).body.learners, []);
 });

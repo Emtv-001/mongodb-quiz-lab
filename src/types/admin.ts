@@ -6,6 +6,7 @@ export interface AdminPermissions {
   canManageDatabases: boolean;
   canManageQuestions: boolean;
   canViewLearnerData: boolean;
+  canViewFeedback: boolean;
   canExportData: boolean;
   canManageSubAdmins: boolean;
   canResetSystem: boolean;

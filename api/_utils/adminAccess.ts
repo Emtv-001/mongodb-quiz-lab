@@ -4,7 +4,8 @@ import Learner from '../_models/Learner.js';
 import connectToDatabase from './db.js';
 import { readAnalyticsSession } from './analyticsSession.js';
 
-export const isSuperAdmin = (role: string) => role === 'super-admin' || role === 'super_admin';
+import { isSuperAdmin, isManagedRole, rolePermissions } from './adminRoles.js';
+export { isSuperAdmin, isManagedRole, rolePermissions };
 
 export async function adminSessionHash(admin: { learnerId?: unknown; passwordHash?: string }): Promise<string | null> {
   if (!admin.learnerId) return admin.passwordHash ?? null;
@@ -12,7 +13,7 @@ export async function adminSessionHash(admin: { learnerId?: unknown; passwordHas
   return learner && learner.verified !== false ? learner.passwordHash : null;
 }
 
-export async function requireAdmin(req: VercelRequest, res: VercelResponse, permission?: string) {
+export async function requireAdmin(req: VercelRequest, res: VercelResponse, permission?: keyof ReturnType<typeof rolePermissions> | 'super-admin') {
   res.setHeader('Cache-Control', 'no-store');
   if (req.headers['sec-fetch-site'] === 'cross-site') {
     res.status(403).json({ success: false, message: 'Request denied.' });
@@ -25,7 +26,11 @@ export async function requireAdmin(req: VercelRequest, res: VercelResponse, perm
       .select('username displayName email passwordHash learnerId role status permissions createdAt createdBy lastActive').lean();
     const hash = admin && (!admin.status || admin.status === 'active') ? await adminSessionHash(admin) : null;
     if (admin && hash && session.authenticates(hash)) {
-      if (!permission || isSuperAdmin(admin.role) || (permission !== 'super-admin' && admin.permissions?.[permission] === true)) return admin;
+      const permissions = rolePermissions(admin.role);
+      if ((isSuperAdmin(admin.role) || isManagedRole(admin.role)) &&
+          (!permission || (permission === 'super-admin' ? isSuperAdmin(admin.role) : permissions[permission] === true))) {
+        return { ...admin, permissions };
+      }
       res.status(403).json({ success: false, message: 'Your admin account does not have permission to perform this action.' });
       return null;
     }

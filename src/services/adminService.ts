@@ -1,3 +1,4 @@
+import { rolePermissions } from '../../api/_utils/adminRoles';
 import { requestRecovery, enterRecoveryCode, finishRecovery, recoverWithPhrase, safeUserMessage } from './passwordRecovery';
 import {
   AdminUser,
@@ -27,7 +28,7 @@ export const FULL_PERMISSIONS: AdminPermissions = {
   canManageTabs: true,
   canManageDatabases: true,
   canManageQuestions: true,
-  canViewLearnerData: true,
+  canViewLearnerData: true, canViewFeedback: true,
   canExportData: true,
   canManageSubAdmins: true,
   canResetSystem: true
@@ -144,26 +145,11 @@ export function isMasterAccount(u: Pick<AdminUser, 'id' | 'username'> & { email?
  * ROLE-BASED PERMISSION PRESETS
  */
 export const ROLE_PERMISSIONS: Record<AdminRole, AdminPermissions> = {
-  'super-admin': {
-    canEditBranding: true, canManageTabs: true, canManageDatabases: true, canManageQuestions: true,
-    canViewLearnerData: true, canExportData: true, canManageSubAdmins: true, canResetSystem: true
-  },
-  'super_admin': {
-    canEditBranding: true, canManageTabs: true, canManageDatabases: true, canManageQuestions: true,
-    canViewLearnerData: true, canExportData: true, canManageSubAdmins: true, canResetSystem: true
-  },
-  'sub-admin': {
-    canEditBranding: true, canManageTabs: true, canManageDatabases: true, canManageQuestions: true,
-    canViewLearnerData: true, canExportData: true, canManageSubAdmins: false, canResetSystem: false
-  },
-  'examiner': {
-    canEditBranding: false, canManageTabs: false, canManageDatabases: false, canManageQuestions: true,
-    canViewLearnerData: true, canExportData: false, canManageSubAdmins: false, canResetSystem: false
-  },
-  'moderator': {
-    canEditBranding: false, canManageTabs: false, canManageDatabases: false, canManageQuestions: false,
-    canViewLearnerData: true, canExportData: false, canManageSubAdmins: false, canResetSystem: false
-  }
+  'super-admin': rolePermissions('super-admin'),
+  super_admin: rolePermissions('super_admin'),
+  'sub-admin': rolePermissions('sub-admin'),
+  examiner: rolePermissions('examiner'),
+  moderator: rolePermissions('moderator')
 };
 
 export function getRolePermissions(role: AdminRole): AdminPermissions {

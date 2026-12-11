@@ -8,20 +8,22 @@ interface AdminFeedbackViewProps {
 }
 
 export const AdminFeedbackView: React.FC<AdminFeedbackViewProps> = ({ isSuperAdmin }) => {
-  const [entries, setEntries] = useState<FeedbackEntry[]>([]);
+  const [entries, setEntries] = useState<FeedbackEntry[] | null>(null);
+  const [error, setError] = useState(false);
+  const [sort, setSort] = useState<'newest' | 'oldest' | 'complaints' | 'suggestions'>('newest');
 
   useEffect(() => {
-    getFeedbackEntries().then(setEntries);
+    let active = true;
+    getFeedbackEntries().then(result => { if (active) setEntries(result); })
+      .catch(() => { if (active) setError(true); });
+    return () => { active = false; };
   }, []);
 
-  if (entries.length === 0) {
-    return (
-      <div className="flex flex-col items-center justify-center py-20 text-slate-500 animate-fadeIn">
-        <MessageSquare className="w-16 h-16 mb-4 opacity-20" />
-        <p className="text-sm font-semibold">No feedback or complaints logged yet.</p>
-      </div>
-    );
-  }
+  const sorted = [...(entries ?? [])].sort((a, b) => {
+    const firstType = sort === 'complaints' ? 'complaint' : sort === 'suggestions' ? 'suggestion' : null;
+    const group = firstType ? Number(b.type === firstType) - Number(a.type === firstType) : 0;
+    return group || (new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()) * (sort === 'oldest' ? -1 : 1);
+  });
 
   return (
     <div className="space-y-6 animate-fadeIn">
@@ -33,12 +35,25 @@ export const AdminFeedbackView: React.FC<AdminFeedbackViewProps> = ({ isSuperAdm
         </h2>
         <p className="text-xs text-slate-400 mt-1">
           Review suggestions and issues reported by users.
-          {!isSuperAdmin && " Sender details are obfuscated for sub-admins."}
+          {!isSuperAdmin && " Sender details are visible only to the Super Admin."}
         </p>
+        <label className="mt-4 flex items-center gap-2 text-sm text-slate-300">
+          Sort feedback
+          <select className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white" value={sort}
+            onChange={event => setSort(event.target.value as typeof sort)}>
+            <option value="newest">Newest first</option>
+            <option value="oldest">Oldest first</option>
+            <option value="complaints">Complaints first</option>
+            <option value="suggestions">Suggestions first</option>
+          </select>
+        </label>
       </div>
+      {error ? <p role="alert" className="text-red-300">Could not load learner feedback. Reopen this tab to retry.</p>
+        : !entries ? <p role="status">Loading feedback…</p>
+        : entries.length === 0 && <p className="text-slate-400">No feedback or complaints logged yet.</p>}
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {entries.map(entry => (
+        {sorted.map(entry => (
           <div key={entry.id} className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col space-y-4 shadow-lg hover:border-slate-700 transition-colors">
             <div className="flex items-center justify-between">
               <div className={`px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider flex items-center space-x-1.5 ${
@@ -70,7 +85,7 @@ export const AdminFeedbackView: React.FC<AdminFeedbackViewProps> = ({ isSuperAdm
               </div>
               {isSuperAdmin && (
                 <span className="text-[9px] text-slate-600 font-mono">
-                  ID: {entry.senderFingerprint.slice(0, 8)}
+                  ID: {entry.senderFingerprint?.slice(0, 8)}
                 </span>
               )}
             </div>

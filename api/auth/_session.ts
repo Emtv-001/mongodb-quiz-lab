@@ -5,7 +5,7 @@ import { readLearnerSession } from '../_utils/learnerSession.js';
 import { publicError } from '../_utils/errors.js';
 import Learner from '../_models/Learner.js';
 import Admin from '../_models/Admin.js';
-import { adminSessionHash } from '../_utils/adminAccess.js';
+import { adminSessionHash, isSuperAdmin, isManagedRole, rolePermissions } from '../_utils/adminAccess.js';
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Cache-Control', 'no-store');
@@ -29,9 +29,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       profiles.learnerExpiresAt = learnerSession.expiresAt;
     }
     const adminHash = admin && (!admin.status || admin.status === 'active') ? await adminSessionHash(admin) : null;
-    if (admin && adminHash && instructorSession?.authenticates(adminHash)) {
-      const { _id, username, displayName, email, role, permissions, status, createdAt, createdBy, lastActive } = admin;
-      profiles.admin = { id: String(_id), username, displayName, email, role, permissions, status: status || 'active', createdAt, createdBy, lastActive };
+    if (admin && adminHash && (isSuperAdmin(admin.role) || isManagedRole(admin.role)) && instructorSession?.authenticates(adminHash)) {
+      const { _id, username, displayName, email, role, status, createdAt, createdBy, lastActive } = admin;
+      profiles.admin = { id: String(_id), username, displayName, email, role, permissions: rolePermissions(role), status: status || 'active', createdAt, createdBy, lastActive };
       profiles.adminExpiresAt = instructorSession.expiresAt;
     }
     return res.status(200).json({ success: true, ...profiles });

@@ -7,12 +7,16 @@ const roles: { value: AdminRole; label: string }[] = [
   { value: 'examiner', label: 'Examiner' },
   { value: 'moderator', label: 'Moderator' }
 ];
+type LearnerChoice = { id: string; email: string; username: string; displayName: string };
 const input = 'rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white';
 
 export function AdminManagementRBAC({ currentAdmin }: { currentAdmin: AdminUser }) {
   const [accounts, setAccounts] = useState<AdminUser[]>([]);
   const [identifier, setIdentifier] = useState('');
-  const [role, setRole] = useState<AdminRole>('sub-admin');
+  const [role, setRole] = useState<AdminRole>('moderator');
+  const [selected, setSelected] = useState<LearnerChoice | null>(null);
+  const [matches, setMatches] = useState<LearnerChoice[]>([]);
+  const [searchStatus, setSearchStatus] = useState<'idle' | 'loading' | 'done' | 'error'>('idle');
   const [working, setWorking] = useState('');
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
   const superAdmin = ['super-admin', 'super_admin'].includes(currentAdmin.role);
@@ -31,6 +35,28 @@ export function AdminManagementRBAC({ currentAdmin }: { currentAdmin: AdminUser 
     return () => { active = false; };
   }, [superAdmin]);
 
+  useEffect(() => {
+    const term = identifier.trim();
+    if (!superAdmin || selected || term.length < 2) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const response = await fetch('/api/admin/admins?learnerSearch=' + encodeURIComponent(term), {
+          cache: 'no-store', signal: controller.signal
+        });
+        const data = await response.json();
+        if (!response.ok || !Array.isArray(data.learners)) throw new Error();
+        if (!controller.signal.aborted) {
+          setMatches(data.learners);
+          setSearchStatus('done');
+        }
+      } catch {
+        if (!controller.signal.aborted) setSearchStatus('error');
+      }
+    }, 250);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [identifier, selected, superAdmin]);
+
   const change = async (method: 'POST' | 'PUT' | 'DELETE', row: string, body?: Record<string, string>) => {
     if (working) return;
     setWorking(row);
@@ -46,6 +72,9 @@ export function AdminManagementRBAC({ currentAdmin }: { currentAdmin: AdminUser 
       if (method === 'POST') {
         setAccounts(previous => [...previous, data.admin]);
         setIdentifier('');
+        setSelected(null);
+        setMatches([]);
+        setSearchStatus('idle');
         setNotice({ text: 'Learner promoted. They can sign in with their existing password.', error: false });
       } else if (method === 'PUT') {
         setAccounts(previous => previous.map(account => account.id === row ? data.admin : account));
@@ -63,7 +92,7 @@ export function AdminManagementRBAC({ currentAdmin }: { currentAdmin: AdminUser 
 
   const promote = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (identifier.trim()) void change('POST', 'promotion', { identifier, role });
+    if (selected) void change('POST', 'promotion', { learnerId: selected.id, role });
   };
 
   if (!superAdmin) return null;
@@ -74,17 +103,37 @@ export function AdminManagementRBAC({ currentAdmin }: { currentAdmin: AdminUser 
         <p className="text-sm text-slate-300">Choose an existing learner and assign an instructor role.</p>
         <form onSubmit={promote} className="flex flex-wrap items-end gap-3">
           <label className="grid gap-1 text-sm">Learner email or username
-            <input className={input} value={identifier} onChange={event => setIdentifier(event.target.value)} required maxLength={254} />
+            <input className={input} value={identifier} autoComplete="off" disabled={Boolean(working)}
+              onChange={event => {
+                const value = event.target.value;
+                setIdentifier(value);
+                setSelected(null);
+                setMatches([]);
+                setSearchStatus(value.trim().length >= 2 ? 'loading' : 'idle');
+              }} required maxLength={254} />
           </label>
           <label className="grid gap-1 text-sm">Role
             <select className={input} value={role} onChange={event => setRole(event.target.value as AdminRole)}>
               {roles.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
           </label>
-          <button className="rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50" disabled={Boolean(working)}>
+          <button className="rounded-lg bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 disabled:opacity-50" disabled={Boolean(working) || !selected}>
             {working === 'promotion' ? 'Promoting…' : 'Promote learner'}
           </button>
         </form>
+        {selected && <p role="status" className="text-sm text-emerald-300">Selected: {selected.displayName} (@{selected.username}) · {selected.email}</p>}
+        {!selected && searchStatus === 'loading' && <p role="status" className="text-sm text-slate-300">Searching learners…</p>}
+        {!selected && searchStatus === 'error' && <p role="alert" className="text-sm text-red-300">Could not search learners. Edit your search to retry.</p>}
+        {!selected && searchStatus === 'done' && (matches.length ? (
+          <ul aria-label="Matching learners" className="space-y-2">
+            {matches.map(learner => <li key={learner.id}>
+              <button type="button" className={input + ' text-left hover:border-emerald-400'}
+                disabled={Boolean(working)} onClick={() => setSelected(learner)}>
+                {learner.displayName} (@{learner.username}) · {learner.email}
+              </button>
+            </li>)}
+          </ul>
+        ) : <p role="status" className="text-sm text-slate-300">No eligible learners found. Try a different email or username.</p>)}
       </div>
       {notice && <p role={notice.error ? 'alert' : 'status'} className={notice.error ? 'text-red-300' : 'text-emerald-300'}>{notice.text}</p>}
       <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900 p-5">

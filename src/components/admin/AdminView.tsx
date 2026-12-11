@@ -5,7 +5,8 @@ import {
   getSiteCustomization,
   DEFAULT_SITE_CONFIG,
   deleteSubAdmin,
-  isMasterAccount
+  isMasterAccount,
+  getRolePermissions
 } from '../../services/adminService';
 import { AdminDashboardOverview } from './AdminDashboardOverview';
 import { AdminBrandingConfig } from './AdminBrandingConfig';
@@ -92,6 +93,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onSignOut }) 
     users: 'canViewLearnerData',
     admins: 'canManageSubAdmins',
     share: 'canExportData',
+    feedback: 'canViewFeedback',
     security: 'canResetSystem'
   };
 
@@ -101,7 +103,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onSignOut }) 
     if (tab === 'admins') return false;
     if (tab === 'statements' || tab === 'broadcasts') return false;
     const perm = TAB_PERMISSIONS[tab];
-    return !perm || Boolean(currentUser.permissions?.[perm]);
+    return !perm || getRolePermissions(currentUser.role)[perm];
   };
 
   // If the active tab becomes forbidden (e.g. after a role change), fall back to overview
@@ -394,7 +396,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUser, onSignOut }) 
       {canAccessTab(currentAdminTab) && currentAdminTab === 'overview' && (
         <>
           {canAccessTab('users') && <AdminSiteAnalytics />}
-          <AdminDashboardOverview onNavigateTab={(tab) => setCurrentAdminTab(tab as AdminTab)} />
+          <AdminDashboardOverview canNavigate={tab => canAccessTab(tab as AdminTab)} onNavigateTab={(tab) => setCurrentAdminTab(tab as AdminTab)} />
         </>
       )}
 

@@ -1,15 +1,11 @@
 import { FeedbackEntry } from '../types';
 
 export async function getFeedbackEntries(): Promise<FeedbackEntry[]> {
-  try {
-    const res = await fetch('/api/feedback', { cache: 'no-store' });
-    if (!res.ok) return [];
-    const data = await res.json();
-    return data.feedback || [];
-  } catch (err) {
-    console.error("Failed to fetch feedback", err);
-    return [];
-  }
+  const res = await fetch('/api/feedback', { cache: 'no-store' });
+  if (!res.ok) throw new Error('Could not load learner feedback.');
+  const data = await res.json();
+  if (!Array.isArray(data.feedback)) throw new Error('Could not load learner feedback.');
+  return data.feedback;
 }
 
 export async function submitFeedback(

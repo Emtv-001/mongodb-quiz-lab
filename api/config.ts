@@ -2,7 +2,7 @@ import { publicError } from './_utils/errors.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import connectToDatabase from './_utils/db.js';
 import SiteConfig from './_models/SiteConfig.js';
-import { requireAdmin, isSuperAdmin } from './_utils/adminAccess.js';
+import { requireAdmin } from './_utils/adminAccess.js';
 
 const branding = ['siteName', 'siteSubtitle', 'brandName', 'logoType', 'logoValue', 'accentColor', 'footerText'];
 const tabs = ['enabledTabs', 'customTabLabels'];
@@ -23,18 +23,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(200).json({ success: true, config: pick(config ?? {}, publicFields) });
     }
     if (req.method === 'PUT') {
-      const admin = await requireAdmin(req, res);
+      const admin = await requireAdmin(req, res, 'super-admin');
       if (!admin) return;
-      const fields = isSuperAdmin(admin.role) ? publicFields : [
-        ...(admin.permissions?.canEditBranding === true ? branding : []),
-        ...(admin.permissions?.canManageTabs === true ? tabs : [])
-      ];
-      if (!fields.length) return res.status(403).json({ success: false, message: 'Site settings permission required.' });
       if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
         return res.status(400).json({ success: false, message: 'Invalid site settings.' });
       }
-      const updates = pick(req.body, fields);
-      if (isSuperAdmin(admin.role) && typeof req.body.geminiApiKey === 'string' && req.body.geminiApiKey.trim()) {
+      const updates = pick(req.body, publicFields);
+      if (typeof req.body.geminiApiKey === 'string' && req.body.geminiApiKey.trim()) {
         const key = req.body.geminiApiKey.trim();
         if (key.length > 200) return res.status(400).json({ success: false, message: 'Invalid Gemini key.' });
         updates.geminiApiKey = key;
